@@ -14,6 +14,10 @@
 # Stages:
 #   devices (Linux): reads the website, checks the box on every phone, folding phone, tablet and laptop
 #                    (src/devices.ts) in Chromium, WebKit (Safari's engine) and Firefox.
+#                    With the owners' Claude plan token (secret CLAUDE_CODE_OAUTH_TOKEN), Claude designs the box
+#                    first (src/claude.ts): the claude command with the Read tool only, inside two folders, at most
+#                    10 minutes a call. Model and effort: the repository variables DESIGNER_MODEL and DESIGNER_EFFORT.
+#                    Without the token, or if a call fails, the engine's fixed rules make the design.
 #   iphone (Mac):    the same checks in real iPhone Safari (Apple's iOS Simulator).
 #   finish:          if the Mac stage didn't report, the job still goes to review, with approval blocked.
 name: Check the chat box
@@ -48,7 +52,8 @@ concurrency:
 jobs:
   devices:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Up to 4 Claude calls of at most 10 minutes each, plus the browsers and the devices.
+    timeout-minutes: 75
     permissions:
       contents: read
       id-token: write
@@ -73,11 +78,25 @@ jobs:
       - name: Browsers (Chromium, WebKit, Firefox)
         timeout-minutes: 15
         run: npx playwright install --with-deps chromium webkit firefox
+      # Only when the owners' plan token is set. If this fails, the robot says so on the review page and the rules
+      # make the design.
+      - name: The Claude designer's command (only with the owners' plan token)
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          HAS_PLAN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          if [ "$HAS_PLAN" != "true" ]; then echo "No plan token: the rules make the design."; exit 0; fi
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
+          claude --version
       - name: The website, then every device
         env:
           DESIGN_JOB: ${{ inputs.job }}
           DESIGN_DEVICES: ${{ inputs.devices }}
           DESIGN_DONE: ${{ inputs.iphones == 'skip' && 'true' || 'false' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DESIGNER_MODEL: ${{ vars.DESIGNER_MODEL }}
+          DESIGNER_EFFORT: ${{ vars.DESIGNER_EFFORT }}
         run: npx tsx src/run.ts
       # If this stage broke or ran out of time before the robot could say so (the robot reports its own problems).
       - name: Tell the engine this stage stopped

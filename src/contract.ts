@@ -25,7 +25,7 @@ export interface DeviceResult {
 }
 
 /** What the robot is doing right now (sent every few seconds while it runs; the dashboard shows it). */
-export const PROGRESS_STAGES = ['website', 'devices', 'iphone', 'pictures'] as const;
+export const PROGRESS_STAGES = ['website', 'designer', 'devices', 'iphone', 'pictures'] as const;
 export interface RunnerProgress {
   stage: (typeof PROGRESS_STAGES)[number];
   /** The devices being checked right now ("iPhone 15 · WebKit"), at most 8, plain text. */
@@ -47,7 +47,9 @@ export interface DesignSignals {
   candidates: { color: string; weight: number; from: string }[];
   buttonRadius: number | null;
   font: { family: string; web: boolean } | null;
-  header: { background: string | null } | null;
+  header: { background: string | null; fixedHeight?: number; bottom?: number } | null;
+  /** The colour of the website's cards (boxes set apart from the page), or null. */
+  surface?: string | null;
   computer: { blocked: Corners };
   phone: { blocked: Corners; bottomBar: boolean; otherChat: boolean };
 }

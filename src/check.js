@@ -13,6 +13,8 @@
   var host = document.querySelector('[data-front-desk-chat]'), root = host && host.shadowRoot;
   var bubble = root && root.querySelector('button.bubble');
   function ours(n) { return !!(n && n.closest && n.closest('[data-front-desk-chat]')); }
+  function what(n) { return ((n.innerText || n.getAttribute('aria-label') || n.tagName.toLowerCase()) + '').trim().replace(/\s+/g, ' ').slice(0, 40); }
+  var COOKIE = /cookie|consent|gdpr|privacy choices|we use cookies/i;
 
   if (o.phase === 'close') {
     var close = root && root.querySelector('.panel header button.ib:not([aria-controls])');
@@ -38,11 +40,31 @@
     if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity) <= 0.05) continue;
     var r = e.getBoundingClientRect();
     if (!r.width || !r.height || r.width * r.height > 0.6 * W * H) continue;
-    if (/cookie|consent|gdpr|privacy choices|we use cookies/i.test((e.innerText || '').slice(0, 600))) continue;
+    if (COOKIE.test((e.innerText || '').slice(0, 600))) continue;
     var overlapX = Math.min(r.right, br.right) - Math.max(r.left, br.left), overlapY = Math.min(r.bottom, br.bottom) - Math.max(r.top, br.top);
-    if (overlapX > 2 && overlapY > 2) hits.push((((e.innerText || e.getAttribute('aria-label') || e.tagName.toLowerCase()) + '').trim().replace(/\s+/g, ' ').slice(0, 40)) + ' at ' + box(r));
+    if (overlapX > 2 && overlapY > 2) hits.push(what(e) + ' at ' + box(r));
   }
   ok('the bubble is clear of the website’s own buttons and bars', hits.length === 0, hits.join('; ') || 'nothing in the way');
+
+  // A cookie notice is left out above (it goes away once answered), but while it shows, its buttons must be reachable.
+  // Only what a visitor would see there counts: the topmost thing at the middle of the overlap, with the box left out
+  // (elementsFromPoint; the box turns clicks back on for its bubble, so hiding it from clicks wouldn't work).
+  var under = [], ctl = document.body.querySelectorAll('a[href], button, [role=button], input, select');
+  for (var k = 0; k < ctl.length && k < 3000; k++) {
+    var c = ctl[k]; if (ours(c)) continue;
+    var cr = c.getBoundingClientRect(); if (!cr.width || !cr.height) continue;
+    var ox = Math.min(cr.right, br.right) - Math.max(cr.left, br.left), oy = Math.min(cr.bottom, br.bottom) - Math.max(cr.top, br.top);
+    if (ox <= 2 || oy <= 2) continue;
+    var cx = (Math.max(cr.left, br.left) + Math.min(cr.right, br.right)) / 2, cy = (Math.max(cr.top, br.top) + Math.min(cr.bottom, br.bottom)) / 2;
+    var stack = document.elementsFromPoint(cx, cy), seenTop = null;
+    for (var q = 0; q < stack.length; q++) if (!ours(stack[q])) { seenTop = stack[q]; break; }
+    if (!seenTop || !(seenTop === c || c.contains(seenTop)) || parseFloat(getComputedStyle(c).opacity) < 0.1) continue;
+    for (var n = c; n && n !== document.body; n = n.parentElement) {
+      var ns = getComputedStyle(n);
+      if ((ns.position === 'fixed' || ns.position === 'sticky') && COOKIE.test((n.innerText || '').slice(0, 600))) { under.push(what(c) + ' at ' + box(cr)); break; }
+    }
+  }
+  ok('the bubble is clear of the cookie notice’s buttons', under.length === 0, under.join('; ') || 'no cookie notice buttons under the bubble');
 
   host.style.display = 'none';
   var sw0 = document.documentElement.scrollWidth;
@@ -58,6 +80,25 @@
   ok('the open chat fits on the screen', pr.left >= -1 && pr.top >= vt - 1 && pr.right <= W + 1 && pr.bottom <= vt + vh + 1, 'chat ' + box(pr) + ' on a ' + W + '×' + px(vh) + ' screen');
   ok('the message box is on the screen', ir && ir.top >= vt - 1 && ir.bottom <= vt + vh + 1 && ir.left >= -1 && ir.right <= W + 1, ir ? 'message box ' + box(ir) : 'no message box');
   ok('nothing sticks out sideways', document.documentElement.scrollWidth <= Math.max(W, sw0) + 1, 'page ' + document.documentElement.scrollWidth + ' wide (' + sw0 + ' without the box), screen ' + W);
+  // Computers and tablets (the open chat isn't the whole screen): it must not cover a top bar that stays on screen.
+  if (pr.width < W - 2) {
+    var tops = [], seen = [];
+    for (var j = 0; j < all.length && j < 6000; j++) {
+      var t = all[j]; if (ours(t)) continue;
+      var ts = getComputedStyle(t);
+      if (ts.position !== 'fixed' && ts.position !== 'sticky') continue;
+      if (ts.visibility === 'hidden' || ts.display === 'none' || parseFloat(ts.opacity) <= 0.05) continue;
+      var tr = t.getBoundingClientRect();
+      if (tr.top > Math.min(200, H * 0.3) || tr.height < 24 || tr.height > H * 0.4 || tr.width < W * 0.5) continue;
+      if (COOKIE.test((t.innerText || '').slice(0, 600))) continue;
+      if (seen.some(function (x) { return x.contains(t); })) continue;
+      seen.push(t);
+      if (Math.min(tr.right, pr.right) - Math.max(tr.left, pr.left) > 2 && Math.min(tr.bottom, pr.bottom) - Math.max(tr.top, pr.top) > 2) {
+        tops.push(what(t) + ' at ' + box(tr));
+      }
+    }
+    ok('the open chat is clear of the website’s header', tops.length === 0, tops.length ? 'the open chat’s top is ' + px(pr.top) + 'px from the top of the screen; it covers ' + tops.join('; ') : 'nothing covered at the top');
+  }
   if (o.touch) {
     // Phones zoom the whole page when a text field's letters are under 16px.
     var small = [];

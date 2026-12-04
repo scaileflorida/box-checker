@@ -2,8 +2,8 @@
 // runner.ts runs it once on a computer-sized screen and once on a phone-sized one, and
 // sends what it saw to the engine (which turns it into chat box settings). Plain JavaScript that
 // every browser runs as it is. It only reads; it changes nothing except scrolling down and back up.
-// The result: { url, title, background, text, brand, brandFrom, candidates, buttonRadius, font, header,
-// blocked: { 'bottom-right', 'bottom-left' }, bottomBar, otherChat }.
+// The result: { url, title, background, text, brand, brandFrom, candidates, buttonRadius, font,
+// header: { background, fixedHeight, bottom }, surface, blocked: { 'bottom-right', 'bottom-left' }, bottomBar, otherChat }.
 (async function () {
   var W = window.innerWidth, H = window.innerHeight;
   var canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
@@ -43,6 +43,22 @@
     return [255, 255, 255, 1];
   }
 
+  /** How far down a top bar that stays on screen reaches right now, in px (0 = none). Cookie notices go away, so they don't count. */
+  function topBar() {
+    var b = 0, every = document.body ? document.body.getElementsByTagName('*') : [];
+    for (var ti = 0; ti < every.length && ti < 6000; ti++) {
+      var t = every[ti]; if (ours(t)) continue;
+      var tp = getComputedStyle(t).position;
+      if (tp !== 'fixed' && tp !== 'sticky') continue;
+      var tr = t.getBoundingClientRect(); if (!shown(t, tr)) continue;
+      if (tr.top > Math.min(200, H * 0.3) || tr.height < 24 || tr.height > H * 0.4 || tr.width < W * 0.5) continue;
+      if (/cookie|consent|gdpr|privacy choices|we use cookies/i.test((t.innerText || '').slice(0, 600))) continue;
+      b = Math.max(b, tr.bottom);
+    }
+    return Math.min(2000, Math.round(b));
+  }
+  var fixedTop = null;
+
   // 1. The page's background: the most common solid colour behind the content, top of the page and two screens down.
   var bgCount = {}, bgRgb = {};
   var maxScroll = Math.max(0, document.documentElement.scrollHeight - H);
@@ -50,6 +66,7 @@
   for (var si = 0; si < stops.length; si++) {
     window.scrollTo(0, stops[si]);
     await wait(150);
+    if (si === 1) fixedTop = topBar(); // one screen down: what's still at the top stays on screen
     for (var gx = 1; gx <= 5; gx++) for (var gy = 1; gy <= 4; gy++) {
       var at = document.elementFromPoint(W * (0.05 + 0.9 * gx / 6), H * (0.15 + 0.8 * gy / 5));
       if (!at || ours(at)) continue;
@@ -60,6 +77,8 @@
   }
   window.scrollTo(0, 0);
   await wait(150);
+  var topBottom = topBar();
+  if (fixedTop === null) fixedTop = topBottom; // a page too short to scroll: what's at the top is always on screen
   var bodyBg = behind(document.body);
   var bgKey = Object.keys(bgCount).sort(function (a, b) { return bgCount[b] - bgCount[a]; })[0] || (bodyBg && hex(bodyBg));
   var bg = bgKey ? (bgRgb[bgKey] || bodyBg) : null;
@@ -120,9 +139,27 @@
   try { document.fonts.forEach(function (f) { if (f.family.replace(/["']/g, '').trim().toLowerCase() === family.toLowerCase() && f.status !== 'error') web = true; }); } catch (e) { /* no font list */ }
   if (!web && family && !SYSTEM.test(family)) web = true;
 
-  // 6. The top bar: the header's own colour (null when a picture is behind it).
+  // 6. The top bar: the header's own colour (null when a picture is behind it), how far down it reaches when it
+  // stays on screen while scrolling (0 = it scrolls away), and where it ends at the very top of the page.
   var head = document.querySelector('header, [role=banner]');
   var header = head && !ours(head) ? { background: (function (c) { return c ? hex(c) : null; })(behind(head)) } : null;
+  if (header || fixedTop) header = { background: header ? header.background : null, fixedHeight: fixedTop, bottom: fixedTop ? topBottom : 0 };
+
+  // 6b. The cards' colour ("surface"): boxes on the page with their own solid colour, set apart from the page by
+  // rounded corners, a shadow or a border (white cards on a cream page, say), by how much of the first screens they cover.
+  var surfW = {}, boxes = document.body ? document.body.querySelectorAll('div, section, article, aside, li, form, a') : [];
+  for (var bi = 0; bi < boxes.length && bi < 4000; bi++) {
+    var bx = boxes[bi]; if (ours(bx)) continue;
+    var br = bx.getBoundingClientRect();
+    if (br.width < 120 || br.height < 80 || br.top > 3 * H || br.width * br.height > 0.5 * W * H || !shown(bx, br)) continue;
+    var bs = getComputedStyle(bx), own2 = rgba(bs.backgroundColor);
+    if (!own2 || own2[3] < 0.9 || (bg && dist(own2, bg) < 6) || sat(own2) >= 60) continue;
+    if (bs.position === 'fixed' || bs.position === 'sticky') continue;
+    var apart = parseFloat(bs.borderTopLeftRadius) > 0 || (bs.boxShadow && bs.boxShadow !== 'none') || parseFloat(bs.borderTopWidth) > 0;
+    if (!apart) continue;
+    var sk = hex(own2); surfW[sk] = (surfW[sk] || 0) + br.width * br.height;
+  }
+  var surface = Object.keys(surfW).sort(function (a, b) { return surfW[b] - surfW[a]; })[0] || null;
 
   // 7. The website's own fixed things: a "Call now" bar, a "Text us" button, another chat. Cookie notices go away, so they don't count.
   var fixed = [], all = document.body ? document.body.getElementsByTagName('*') : [];
@@ -169,6 +206,7 @@
     buttonRadius: radius,
     font: family ? { family: family.slice(0, 200), web: web } : null,
     header: header,
+    surface: surface,
     blocked: { 'bottom-right': blocked('right'), 'bottom-left': blocked('left') },
     bottomBar: bottomBar,
     otherChat: otherChat,

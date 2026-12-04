@@ -5,6 +5,10 @@
 //   1. Asks the engine for the job (the website, and the box as it is now), with the job's one-time key.
 //   2. Opens the website on a computer-sized and a phone-sized screen and reads its look (signals.js).
 //   3. Sends that to the engine, which answers with the matching settings and the box drawn with them.
+//      With the Claude designer (claude.ts; the owners' plan token is set): Claude makes the design from pictures
+//      of the website, then judges it on the 5 main devices, chat closed and open (at most 3 rounds). On a fix
+//      try, Claude sees the earlier design on the devices that failed and fixes it. The engine checks every
+//      answer; a failed call keeps the rules design.
 //   4. On each device (devices.ts), puts the new box on the website and checks it (check.js); takes pictures.
 //   5. Sends the pictures and every device's checks. The engine emails the platform team a review link
 //      (or puts the design live by itself when the business has auto-ship on and every device passed).
@@ -20,6 +24,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PICTURES_PER_JOB, PICTURE_MAX_BYTES, type DesignSignals, type DeviceResult, type RunnerProgress } from './contract.ts';
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
+import type { Designer, DesignerPicture, SkillBundle } from './claude.ts';
 import { BROWSER_LABEL, DEVICES, READ_ON, contextOptions, deviceLabel, slug, type BrowserName, type Device } from './devices.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -37,6 +42,20 @@ const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers
 const BOX_SHOWS = `(() => { const h = document.querySelector('[data-front-desk-chat]'); return !!(h && h.shadowRoot && h.shadowRoot.querySelector('button.bubble')); })()`;
 /** True when none of the page's animations is still running (endless ones, like a spinner, don't count). */
 const CALM = `(() => !document.getAnimations || document.getAnimations().every((a) => { if (a.playState !== 'running') return true; const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null; return !!t && t.iterations === Infinity; }))()`;
+/** A short example chat in the open box (visitor, assistant, visitor), starters hidden: the pictures Claude judges show both message colours. */
+const SAMPLE_CHAT = `(() => {
+  const h = document.querySelector('[data-front-desk-chat]'); const r = h && h.shadowRoot; const log = r && r.querySelector('.log');
+  if (!log) return false;
+  const st = r.querySelector('.starters'); if (st) st.remove();
+  const add = (role, text) => { const d = document.createElement('div'); d.className = 'm ' + role; d.textContent = text; log.appendChild(d); };
+  add('customer', 'Hi! Do you have time this week?');
+  add('assistant', 'Yes, we have openings on Thursday and Friday. Would you like me to book one for you?');
+  add('customer', 'Friday morning, please.');
+  log.scrollTop = log.scrollHeight;
+  return true;
+})()`;
+/** Judge rounds in all (the skill's contract, step 4; the engine refuses a fourth). */
+const JUDGE_ROUNDS = 3;
 const OPEN_BUBBLE = `(() => { const h = document.querySelector('[data-front-desk-chat]'); const b = h && h.shadowRoot && h.shadowRoot.querySelector('button.bubble'); if (b) b.click(); return !!b; })()`;
 const INJECT = `(function () {
   if (window.top !== window) return;
@@ -68,6 +87,11 @@ export interface RunnerOptions {
   /** Also keep the pictures and results here (a by-hand run, or GitHub's run download). */
   saveDir?: string;
   log?: (line: string) => void;
+  /**
+   * The Claude designer (run.ts makes it when the owners' plan token is set): given the skill the engine hands
+   * over with the job, it runs one `claude -p` call at a time. Without it: the rules design, as before.
+   */
+  designer?: (skill: SkillBundle) => Designer;
   /** A public log (GitHub): no website, business, colours, fonts or problem details in it. Default: on, on GitHub. */
   publicLog?: boolean;
   fetch?: typeof fetch;
@@ -82,6 +106,8 @@ export interface RunnerOutcome {
   results: DeviceResult[];
   pictures: string[];
   notes: string[];
+  /** "Made by Claude", "Made by the rules (backup): …", or "Made by the rules" (no Claude designer). */
+  madeBy: string;
 }
 
 interface Shot { name: string; data: Uint8Array }
@@ -168,38 +194,175 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
       await page.waitForTimeout(500);
     };
 
+    // One device for Claude: the box drawn on the website, chat closed, then open with the example chat, and the
+    // device's checks. Its first browser, or Chromium when that one isn't on this machine.
+    const preview = async (d: Device, box: Any, kind: 'judge' | 'failed', note?: string) => {
+      let b = await browser(d.browsers[0]!);
+      let used: BrowserName = d.browsers[0]!;
+      let label = BROWSER_LABEL[used];
+      if (!b) { b = await browser('chromium'); used = 'chromium'; label = `Chromium (no ${BROWSER_LABEL[d.browsers[0]!]} here)`; }
+      const opts = contextOptions(o.pw, d, used);
+      const vp = opts.viewport as { width: number; height: number };
+      const pic = `${slug(d.name)}-${slug(BROWSER_LABEL[used])}`;
+      const meta = { device: deviceLabel(d), group: d.group, browser: label, width: vp.width, height: vp.height, ...(note ? { note } : {}) };
+      const failed: { name: string; detail: string }[] = [];
+      const pictures: DesignerPicture[] = [];
+      let count = 0;
+      const add = (checks: Check[]) => { for (const c of checks) { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); } };
+      try {
+        const { ctx, page, errors } = await openPage(b, used, d, box);
+        try {
+          if (!(await page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false))) add([{ name: 'the chat box shows on the page', pass: false, detail: 'no chat bubble after 15 seconds' }]);
+          else {
+            await settle(page);
+            pictures.push({ file: `${pic}-after-closed.png`, data: await shot(page), kind: kind === 'failed' ? 'failed' : 'closed', ...meta });
+            await page.addScriptTag({ content: AXE_JS }).catch(() => {});
+            add((await page.evaluate(`(${CHECK_JS})(${JSON.stringify({ phase: 'open', touch: !!opts.hasTouch })})`)) as Check[]);
+            await page.evaluate(SAMPLE_CHAT).catch(() => false);
+            await settle(page);
+            pictures.push({ file: `${pic}-after-open.png`, data: await shot(page), kind: kind === 'failed' ? 'failed' : 'open', ...meta });
+            add((await page.evaluate(`(${CHECK_JS})({ "phase": "close" })`)) as Check[]);
+            add([{ name: 'no errors from the chat box', pass: errors.length === 0, detail: errors.join(' | ') || 'none' }]);
+          }
+        } finally {
+          await ctx.close();
+        }
+      } catch (e) {
+        count++;
+        failed.push({ name: 'the check finished', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
+      }
+      const result: DeviceResult = { ...meta, pass: failed.length === 0, checks: count, failed: failed.slice(0, 40), picture: pic };
+      delete (result as Any).note;
+      return { pictures, result };
+    };
+    const previewAll = async (list: { d: Device; note?: string }[], box: Any, kind: 'judge' | 'failed') => {
+      const out: Awaited<ReturnType<typeof preview>>[] = [];
+      const queue = [...list];
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(o.concurrency ?? 3, 3)) }, async () => {
+        for (let t = queue.shift(); t; t = queue.shift()) out.push(await preview(t.d, box, kind, t.note));
+      }));
+      const seen = new Set<string>();
+      return {
+        pictures: out.flatMap((x) => x.pictures).filter((p) => !seen.has(p.file) && seen.add(p.file)),
+        results: out.map((x) => x.result),
+      };
+    };
+
+    // The Claude designer's part (contract steps 2-4, or step 6 on a fix try). Any problem here leaves the
+    // design the engine holds (the rules design, or the last one it accepted) and the job carries on.
+    const designWithClaude = async (proposal: Any, start: { box: Any; why: string[]; changes: string[]; madeBy: string }) => {
+      let design = start;
+      let designer: Designer | null = null;
+      const say = (r: Any) => {
+        design = { box: r.box, why: r.why, changes: r.changes, madeBy: r.madeBy };
+        return r;
+      };
+      // The engine's answer to one call: Claude's answer, or why the call failed (the reason goes to the engine only).
+      const send = (body: Record<string, unknown>, c: { answer?: unknown; failure?: string }) => api('POST', '/designer', { ...body, ...(c.failure !== undefined || c.answer === undefined ? { failure: c.failure ?? 'no answer' } : { answer: c.answer }) });
+      const told = (what: string, c: { failure?: string; seconds: number }, r: Any) =>
+        log(r.used ? `Claude designer: ${what}, ${r.verdict} (${c.seconds} s).` : `Claude designer: ${what} didn’t work (${c.seconds} s); ${r.verdict === 'backup' && proposal.designer.mode === 'design' ? 'the rules design stays' : 'the last good design stays'}${pub ? ' (the reason is on the review page)' : `: ${r.reason}`}.`);
+      try {
+        const skill = (await api('GET', '/skill')) as SkillBundle;
+        designer = o.designer!(skill);
+        const all = o.devices ?? DEVICES;
+        if (proposal.designer.mode === 'fix') {
+          // A fix try: the earlier design on the devices that failed (a real iPhone is drawn at its size here).
+          const list: { d: Device; note?: string }[] = [];
+          for (const f of (proposal.earlier?.devices ?? []) as { device: string; browser: string }[]) {
+            const d = all.find((x) => deviceLabel(x) === f.device) ?? DEVICES.find((x) => deviceLabel(x) === f.device);
+            if (d && !list.some((l) => l.d === d)) list.push({ d, note: /^(Chromium|WebKit|Firefox)/.test(f.browser) ? undefined : `failed in ${f.browser}; drawn here in ${BROWSER_LABEL[d.browsers[0]!]}` });
+          }
+          progress.set({ stage: 'designer', now: ['Claude: fixing what failed'], done: 0, total: tasks.length }, true);
+          const drawn = proposal.earlier?.box ? await previewAll(list, proposal.earlier.box, 'failed') : { pictures: [], results: [] };
+          const c = await designer.call(proposal.designer, drawn.pictures);
+          told('the fix', c, say(await send({ mode: 'fix' }, c)));
+          return design;
+        }
+        // A first try: Claude's design from pictures of the website, then up to 3 rounds of judging it on the main devices.
+        progress.set({ stage: 'designer', now: ['Claude: first design'], done: 0, total: tasks.length }, true);
+        const first = await designer.call(proposal.designer, sitePictures);
+        let r = say(await send({ mode: 'design' }, first));
+        told('the first design', first, r);
+        if (!r.used) return design;
+        const leads = all.filter((d) => d.lead).map((d) => ({ d }));
+        for (let round = 1; round <= JUDGE_ROUNDS && leads.length; round++) {
+          progress.set({ stage: 'designer', now: [`Claude: checking its design (round ${round} of ${JUDGE_ROUNDS})`], done: 0, total: tasks.length }, true);
+          const drawn = await previewAll(leads, r.box, 'judge');
+          const c = await designer.call({ ...r.judge, round, checks: drawn.results }, drawn.pictures);
+          const next = await send({ mode: 'judge', round }, c);
+          say(next);
+          told(`judging, round ${round}`, c, next);
+          if (!next.used || next.verdict !== 'adjusted') break;
+          r = next;
+        }
+        return design;
+      } catch (e) {
+        // The public log gets no details (an engine error can quote the design); a run by hand does.
+        notes.push(`The Claude designer stopped${pub ? '' : ` (${String((e as Error).message ?? e).split('\n')[0]!.slice(0, 160)})`}; the design the engine holds is checked.`);
+        return design;
+      } finally {
+        designer?.close();
+      }
+    };
+
     // 2-3. Read the website, get the matching design.
     const tasks = (o.devices ?? DEVICES).flatMap((d) => d.browsers.map((bn) => ({ d, bn })));
     progress.set({ stage: 'website', now: [], done: 0, total: tasks.length }, true);
     const chromium = await browser('chromium');
     if (!chromium) throw new Error('Chromium is needed to read the website, and it isn’t installed on this machine.');
-    const read = async (device: string | (typeof READ_ON)['phone']) => {
+    // With the Claude designer: pictures of the website alone (laptop, laptop one screen down, phone), taken as it's read.
+    const sitePictures: DesignerPicture[] = [];
+    const read = async (device: string | (typeof READ_ON)['phone'], picture?: 'laptop' | 'phone') => {
       const { ctx, page } = await openPage(chromium, 'chromium', device, null);
       try {
         await page.waitForTimeout(800);
+        if (picture && o.designer) {
+          try {
+            const vp = (page.viewportSize() as { width: number; height: number } | null) ?? { width: 0, height: 0 };
+            const meta = { kind: 'site' as const, device: picture === 'laptop' ? 'Laptop' : 'Phone', group: picture === 'laptop' ? 'Laptop' : 'Android', browser: 'Chromium', width: vp.width, height: vp.height };
+            await settle(page);
+            sitePictures.push({ file: `site-${picture}.png`, data: await shot(page), ...meta, note: 'the first screen' });
+            if (picture === 'laptop') {
+              await page.evaluate('window.scrollTo(0, window.innerHeight)');
+              await settle(page);
+              sitePictures.push({ file: 'site-laptop-scrolled.png', data: await shot(page), ...meta, note: 'one screen down' });
+              await page.evaluate('window.scrollTo(0, 0)');
+              await page.waitForTimeout(200);
+            }
+          } catch (e) {
+            notes.push(`A picture of the website for Claude wasn’t taken${pub ? '' : ` (${String((e as Error).message ?? e).split('\n')[0]!.slice(0, 120)})`}.`);
+          }
+        }
         return (await page.evaluate(SIGNALS_JS)) as Any;
       } finally {
         await ctx.close();
       }
     };
     const wide: Any[] = [];
-    for (const device of READ_ON.computer) wide.push(await read(device));
+    for (const [i, device] of READ_ON.computer.entries()) wide.push(await read(device, i === 0 ? 'laptop' : undefined));
     const computer = wide[0];
-    const phone = await read(READ_ON.phone);
+    const phone = await read(READ_ON.phone, 'phone');
     hide({ website: [computer.url, phone.url, ...wide.map((w) => w.url)] }); // where the website sent the browser, if elsewhere
     const most = (side: 'bottom-right' | 'bottom-left') => Math.max(...wide.map((w) => w.blocked[side] as number));
+    // A top bar that stays on screen: the tallest at any computer width (a tablet's may be taller).
+    const top = (k: 'fixedHeight' | 'bottom') => Math.max(0, ...wide.map((w) => Number(w.header?.[k]) || 0));
+    const header = computer.header || top('fixedHeight') ? { background: computer.header?.background ?? null, fixedHeight: top('fixedHeight'), bottom: top('fixedHeight') ? top('bottom') : 0 } : null;
+    const colours = siteColours(computer, phone);
     const signals: DesignSignals = {
-      url: computer.url, title: computer.title, background: computer.background, text: computer.text, brand: computer.brand, brandFrom: computer.brandFrom,
-      candidates: computer.candidates, buttonRadius: computer.buttonRadius, font: computer.font, header: computer.header,
+      url: computer.url, title: computer.title, background: computer.background, text: computer.text, brand: colours.brand, brandFrom: colours.brandFrom,
+      candidates: colours.candidates, buttonRadius: computer.buttonRadius, font: computer.font, header, surface: computer.surface ?? null,
       computer: { blocked: { 'bottom-right': most('bottom-right'), 'bottom-left': most('bottom-left') } },
       phone: { blocked: phone.blocked, bottomBar: phone.bottomBar, otherChat: phone.otherChat || wide.some((w) => w.otherChat) },
     };
     log(pub ? 'Read the website.' : `Read the website: background ${signals.background ?? '?'}, brand ${signals.brand ?? '?'} (${signals.brandFrom ?? 'not found'}), buttons ${signals.buttonRadius ?? '?'}px, font ${signals.font?.family ?? '?'}${signals.font?.web ? ' (web font)' : ''}.`);
     const proposal = await api('POST', '/signals', signals);
-    if (pub) log(`New design ready (${proposal.changes.length} change${proposal.changes.length === 1 ? '' : 's'}; the details are on the review page).`);
+    // The design that gets checked: the rules design, or Claude's (the engine keeps whichever it accepted).
+    let design: { box: Any; why: string[]; changes: string[]; madeBy: string } = { box: proposal.box, why: proposal.why, changes: proposal.changes, madeBy: 'Made by the rules' };
+    if (o.designer && proposal.designer) design = await designWithClaude(proposal, design);
+    if (pub) log(`New design ready (${design.changes.length} change${design.changes.length === 1 ? '' : 's'}; the details are on the review page).`);
     else {
-      log(`New design: ${proposal.changes.length ? proposal.changes.join(', ') : 'no changes'}.`);
-      for (const w of proposal.why as string[]) log(`  - ${w}`);
+      log(`New design: ${design.changes.length ? design.changes.join(', ') : 'no changes'}.`);
+      for (const w of design.why) log(`  - ${w}`);
     }
 
     // 4. Every device.
@@ -234,7 +397,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
         let count = 0;
         const add = (checks: Check[]) => { for (const c of checks) { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); } };
         try {
-          const { ctx, page, errors } = await openPage(b, used, d, proposal.box);
+          const { ctx, page, errors } = await openPage(b, used, d, design.box);
           try {
             const shown = await page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false);
             if (!shown) add([{ name: 'the chat box shows on the page', pass: false, detail: 'no chat bubble after 15 seconds' }]);
@@ -341,12 +504,12 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     if (o.saveDir) {
       mkdirSync(o.saveDir, { recursive: true });
       for (const s of shots) writeFileSync(join(o.saveDir, `${s.name}.png`), s.data);
-      writeFileSync(join(o.saveDir, 'results.json'), JSON.stringify({ website, signals, proposal: { settings: proposal.settings, why: proposal.why, changes: proposal.changes, notes: proposal.notes }, results, notes }, null, 2));
+      writeFileSync(join(o.saveDir, 'results.json'), JSON.stringify({ website, signals, proposal: { why: design.why, changes: design.changes, madeBy: design.madeBy }, results, notes }, null, 2));
     }
     for (const n of notes) log(`Note: ${n}`);
     const passed = results.filter((r) => r.pass).length;
     log(`${passed} of ${results.length} device checks passed. ${sent.length} pictures sent. Job status: ${out.status}.`);
-    return { status: out.status, website, signals, why: proposal.why, changes: proposal.changes, results, pictures: sent, notes };
+    return { status: out.status, website, signals, why: design.why, changes: design.changes, results, pictures: sent, notes, madeBy: design.madeBy };
   } catch (e) {
     const msg = String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400);
     await api('POST', '/failed', { error: msg }).catch(() => {});
@@ -405,6 +568,21 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  * Tells the engine what the robot is doing, at most every 10 seconds (the latest news wins; `now` sends at once).
  * It never holds the check up: a problem sending is ignored (an older engine without this simply says no).
  */
+type Colour = { color: string; weight: number; from: string };
+type ReadColours = { brand: string | null; brandFrom?: string; candidates: Colour[] };
+/**
+ * The website's colours: the laptop's first, then colours that only show on phones (a "Call now" bar shown up to
+ * 768 px), marked "(on phones)". When the laptop shows no colour at all, the phone's main colour is the brand.
+ */
+export function siteColours(computer: ReadColours, phone: ReadColours): ReadColours {
+  const seen = new Set(computer.candidates.map((c) => c.color));
+  const onPhones = (from: string) => `${from} (on phones)`.slice(0, 120);
+  const phoneOnly = phone.candidates.filter((c) => !seen.has(c.color)).map((c) => ({ ...c, from: onPhones(c.from) }));
+  const candidates = [...computer.candidates, ...phoneOnly].slice(0, 12);
+  if (computer.brand || !phone.brand) return { brand: computer.brand, brandFrom: computer.brandFrom, candidates };
+  return { brand: phone.brand, brandFrom: onPhones(phone.brandFrom ?? 'the website’s buttons'), candidates };
+}
+
 export function progressReporter(send: (p: RunnerProgress) => Promise<unknown>, everyMs = 10_000) {
   let last = 0;
   let latest: RunnerProgress | null = null;

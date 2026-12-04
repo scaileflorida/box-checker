@@ -7,6 +7,11 @@
 // Optional: DESIGN_DONE=false (another stage, real iPhone Safari on a Mac, reports after this one),
 // DESIGN_DEVICES="iPhone 17,Small laptop" (only these), DESIGN_SAVE=folder (keep the pictures there too: by
 // hand only; on GitHub the pictures go to the engine and nowhere else).
+// The Claude designer (claude.ts) runs when CLAUDE_CODE_OAUTH_TOKEN is set (the owners' plan token, a GitHub
+// secret) or DESIGNER_COMMAND is (a stand-in, for tests). DESIGNER_MODEL and DESIGNER_EFFORT pick the model and
+// effort (GitHub settings, never files); DESIGNER_TOOLS is "Read" unless the skill needs "Read,Skill".
+// Without either, the rules make the design, as before.
+import { claudeDesigner } from './claude.ts';
 import { DEVICES } from './devices.ts';
 import { PUBLIC_LOG, fail, summary } from './publiclog.ts';
 import { findPlaywright, runDesignJob } from './runner.ts';
@@ -23,7 +28,17 @@ async function main() {
   if (!devices.length) throw new Error(`No devices match DESIGN_DEVICES. The list: ${DEVICES.map((d) => d.name).join(', ')}`);
   const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null;
   const saveDir = PUBLIC_LOG ? undefined : process.env.DESIGN_SAVE || undefined;
-  const out = await runDesignJob({ engine, job, key, pw, devices, runUrl, done: process.env.DESIGN_DONE !== 'false', saveDir });
+  const command = (process.env.DESIGNER_COMMAND ?? '').trim().split(/\s+/).filter(Boolean);
+  const designer = process.env.CLAUDE_CODE_OAUTH_TOKEN || command.length
+    ? (skill: Parameters<typeof claudeDesigner>[0]['skill']) => claudeDesigner({
+        skill,
+        command: command.length ? command : undefined,
+        model: process.env.DESIGNER_MODEL || undefined,
+        effort: process.env.DESIGNER_EFFORT || undefined,
+        tools: process.env.DESIGNER_TOOLS || undefined,
+      })
+    : undefined;
+  const out = await runDesignJob({ engine, job, key, pw, devices, runUrl, done: process.env.DESIGN_DONE !== 'false', saveDir, designer });
 
   // The run's summary page on GitHub. Public: devices and results only; the website, the design and the
   // problems' details are on the private review page.

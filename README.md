@@ -14,6 +14,11 @@ For each screen it opens the website with the new design and checks that:
 
 It takes a picture of each screen and sends the pictures and results back for a person to review.
 
+When the owners' Claude plan is connected, Claude designs the box first: it looks at pictures of the
+website, picks the box's look, then judges pictures of its design on the 5 main screens (up to 3 rounds).
+On a fix try it sees the screens that failed and fixes them. The service checks every answer. Without the
+plan, or if a call fails, the service's fixed rules make the design, and the review page says so.
+
 ## Why this repository is public
 
 GitHub runs public repositories' robots for free. Only the checking robot is here. The service it
@@ -27,7 +32,9 @@ works for, its data, its settings and every key stay private, somewhere else.
 | A copy (fork) of this repository pretends to be the robot | The service checks GitHub's signature, this repository's exact name and number, the `main` branch, this workflow file, and that a person or the service pressed "Run workflow". A copy fails every one. |
 | A client's website shows in the public logs | The robot hides every form of the website address and the business name. GitHub masks them too. Pictures, colours, fonts and problem details never go in the log; they go to the private review page only. |
 | A run keeps files with client data | It keeps none. No files are saved on GitHub. |
-| A package or action is swapped for a bad one | Actions are pinned to exact versions by their full code fingerprint (commit), all made by GitHub. Packages are pinned to exact versions in `package-lock.json` and come from the npm registry only. Install scripts are turned off. |
+| A package or action is swapped for a bad one | Actions are pinned to exact versions by their full code fingerprint (commit), all made by GitHub. Packages are pinned to exact versions in `package-lock.json` and come from the npm registry only. Install scripts are turned off. The one exception is the `claude` command (an exact version, from the npm registry), installed only when the owners' plan is connected. |
+| A website's hidden text tells Claude what to do | Claude gets one tool, Read, limited to two folders: the job's pictures and the design instructions. It can't run commands, open web pages or read anything else. The service checks every answer: only the box's look can change, checked like any design. Anything else is refused and the fixed rules' design is used. |
+| The owners' Claude plan token leaks | It's a GitHub secret, given only to the step that runs the robot. The job key and GitHub's own keys are removed before Claude starts. What Claude sees and says goes to the private review page, never to the log. |
 | A stranger changes the robot | Only the owners can change `main` or press "Run workflow". Pull requests from strangers never run anything here. |
 | A run reaches more than it needs | Each stage may only read this code and ask GitHub for its ID. Nothing else. |
 
@@ -41,7 +48,8 @@ npx playwright install chromium webkit firefox
 DESIGN_ENGINE=https://ENGINE DESIGN_JOB=<job number> DESIGN_JOB_KEY=<key> npx tsx src/run.ts
 ```
 
-The key comes from the private review page ("Get a key"). Real iPhone Safari needs a Mac with Xcode:
+The key comes from the private review page ("Get a key"). For Claude's design, also install the `claude`
+command and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPhone Safari needs a Mac with Xcode:
 `npx tsx src/iphone.ts` with the same three settings.
 
 ## Files
@@ -50,6 +58,7 @@ The key comes from the private review page ("Get a key"). Real iPhone Safari nee
 |---|---|
 | `src/claim.ts` | Shows GitHub's signed ID to the service and gets the job's key. |
 | `src/run.ts`, `src/runner.ts` | Reads the website, then checks every screen. |
+| `src/claude.ts` | Runs Claude's design step (the `claude` command, Read only), one call at a time. |
 | `src/devices.ts` | The list of screens. |
 | `src/check.js`, `src/signals.js` | What runs inside the page: the checks, and reading the website's look. |
 | `src/iphone.ts`, `src/safari-stage.ts`, `src/simulator.ts` | Real iPhone Safari on a Mac. |
