@@ -1,0 +1,43 @@
+// What the checking robot and the engine agree on: the limits on pictures, the kinds of device, and the shape of
+// what the robot sends (one device's result, and what it saw on the website). The engine keeps its own copy
+// (it checks everything the robot sends); a test in the engine's repository fails if the two ever differ.
+
+/** At most this many pictures per job, each at most this big (PNG). */
+export const PICTURES_PER_JOB = 80;
+export const PICTURE_MAX_BYTES = 3 * 1024 * 1024;
+
+export const DEVICE_GROUPS = ['iPhone', 'Android', 'Foldable', 'Tablet', 'Laptop'] as const;
+export type DeviceGroup = (typeof DEVICE_GROUPS)[number];
+
+/** One device's checks, as the robot reports them. */
+export interface DeviceResult {
+  device: string;
+  group: DeviceGroup;
+  /** "Chromium", "WebKit", "Firefox", or "iPhone Safari (iOS …)". */
+  browser: string;
+  width: number;
+  height: number;
+  pass: boolean;
+  checks: number;
+  failed: { name: string; detail: string }[];
+  /** The start of this device's picture names ("galaxy-s24-chromium"). */
+  picture?: string;
+}
+
+type Corners = { 'bottom-right': number; 'bottom-left': number };
+
+/** What the robot saw on the website. A detail the site doesn't show is null (the box keeps its setting). */
+export interface DesignSignals {
+  url: string;
+  title?: string;
+  background: string | null;
+  text: string | null;
+  brand: string | null;
+  brandFrom?: string;
+  candidates: { color: string; weight: number; from: string }[];
+  buttonRadius: number | null;
+  font: { family: string; web: boolean } | null;
+  header: { background: string | null } | null;
+  computer: { blocked: Corners };
+  phone: { blocked: Corners; bottomBar: boolean; otherChat: boolean };
+}

@@ -1,0 +1,4 @@
+node_modules/
+design-try/
+*.log
+.env*

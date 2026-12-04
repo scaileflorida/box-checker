@@ -1,0 +1,21 @@
+{
+  "name": "box-checker",
+  "private": true,
+  "description": "Checks a website chat box on phones, folding phones, tablets, laptops and real iPhone Safari.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "axe-core": "4.14.1",
+    "playwright": "1.63.0",
+    "tsx": "4.23.15"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
+  }
+}

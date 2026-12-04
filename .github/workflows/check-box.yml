@@ -1,0 +1,148 @@
+# Checks a chat box design on every kind of screen, for one design job.
+#
+# How it starts: the engine (private) asks GitHub to run this with one thing: the job number. Nothing else is
+# sent here. A person with write access can also press "Run workflow" and type the job number.
+#
+# How the robot gets in, with no password stored here:
+#   1. GitHub gives each run a short-lived signed ID ("run N of check-box.yml, on main, of this repository").
+#   2. The robot shows it to the engine (src/claim.ts). The engine checks GitHub's signature and those facts,
+#      then hands back a key for this one job, for 3 hours. A copy of this repository elsewhere gets nothing.
+#   3. The key is hidden in the log. The website and business name are hidden too (src/publiclog.ts): this
+#      repository is public, so its logs are public.
+# Pictures and details go to the engine, never to this page. No files are kept here.
+#
+# Stages:
+#   devices (Linux): reads the website, checks the box on every phone, folding phone, tablet and laptop
+#                    (src/devices.ts) in Chromium, WebKit (Safari's engine) and Firefox.
+#   iphone (Mac):    the same checks in real iPhone Safari (Apple's iOS Simulator).
+#   finish:          if the Mac stage didn't report, the job still goes to review, with approval blocked.
+name: Check the chat box
+run-name: Check ${{ inputs.job }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'The job number (the engine fills this in)'
+        required: true
+      devices:
+        description: 'Only these devices, comma-separated, as src/devices.ts names them (empty: all)'
+        required: false
+        default: ''
+      iphones:
+        description: 'Which iPhones, as Xcode names them (empty: the smallest and the largest; skip: no Mac stage)'
+        required: false
+        default: ''
+
+# Nothing by default; each stage asks only for what it needs.
+permissions: {}
+
+env:
+  DESIGN_ENGINE: https://scaile-engine.scaileflorida.workers.dev
+  DESIGN_PUBLIC_LOG: '1'
+
+concurrency:
+  group: check-${{ inputs.job }}
+  cancel-in-progress: false
+
+jobs:
+  devices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check the job number
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+        run: '[[ "$DESIGN_JOB" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "::error::That isn''t a job number."; exit 1; }'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Get this job's key from the engine
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+        run: npx tsx src/claim.ts
+      - name: Browsers (Chromium, WebKit, Firefox)
+        run: npx playwright install --with-deps chromium webkit firefox
+      - name: The website, then every device
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+          DESIGN_DEVICES: ${{ inputs.devices }}
+          DESIGN_DONE: ${{ inputs.iphones == 'skip' && 'true' || 'false' }}
+        run: npx tsx src/run.ts
+      # If this stage broke before the robot could say so (the robot reports its own problems).
+      - name: Tell the engine this stage stopped
+        if: failure()
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+        run: |
+          [ -n "${DESIGN_JOB_KEY:-}" ] || exit 0
+          curl -sS -o /dev/null -X POST -H "Authorization: Job $DESIGN_JOB_KEY" -H 'Content-Type: application/json' \
+            --data '{"error":"The check stopped on GitHub before it could finish (see the run)."}' \
+            "$DESIGN_ENGINE/v1/design-jobs/$DESIGN_JOB/failed" || true
+
+  iphone:
+    needs: devices
+    if: inputs.iphones != 'skip'
+    runs-on: macos-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Get this job's key from the engine
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+        run: npx tsx src/claim.ts
+      - name: Real iPhone Safari
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+          IPHONES: ${{ inputs.iphones }}
+        run: npx tsx src/iphone.ts
+
+  # The Mac stage didn't report (cancelled, out of time): the job goes to review with a failed "Real iPhones"
+  # check, so it can't go live until it runs again. If the Mac stage did report, the job is finished, the
+  # engine says so, and this does nothing.
+  finish:
+    needs: [devices, iphone]
+    if: always() && inputs.iphones != 'skip' && needs.devices.result == 'success' && needs.iphone.result != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Get this job's key from the engine (if it's still waiting)
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+        run: npx tsx src/claim.ts --optional
+      - name: Send the job to review, blocked
+        env:
+          DESIGN_JOB: ${{ inputs.job }}
+          RESULT: ${{ needs.iphone.result }}
+        run: |
+          [ -n "${DESIGN_JOB_KEY:-}" ] || exit 0
+          BODY="$(jq -n --arg d "The real-iPhone stage didn't finish on GitHub's Mac ($RESULT). Run the check again." \
+            '{checks:[{device:"Real iPhones",group:"iPhone",browser:"iPhone Safari",width:1,height:1,pass:false,checks:1,failed:[{name:"the check ran",detail:$d}]}],done:true}')"
+          curl -sS -o /dev/null -X POST -H "Authorization: Job $DESIGN_JOB_KEY" -H 'Content-Type: application/json' \
+            --data "$BODY" "$DESIGN_ENGINE/v1/design-jobs/$DESIGN_JOB/results" || true

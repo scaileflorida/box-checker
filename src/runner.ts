@@ -1,0 +1,314 @@
+// The design job's runner (the custom design add-on, stage 3): matches the chat box to a client's website
+// and checks it on every kind of device, in real browsers (Playwright: Chromium, WebKit = Safari's engine,
+// Firefox). Runs on GitHub's machines (the public box-checker repository's check-box.yml), or by hand
+// (run.ts). Steps:
+//   1. Asks the engine for the job (the website, and the box as it is now), with the job's one-time key.
+//   2. Opens the website on a computer-sized and a phone-sized screen and reads its look (signals.js).
+//   3. Sends that to the engine, which answers with the matching settings and the box drawn with them.
+//   4. On each device (devices.ts), puts the new box on the website and checks it (check.js); takes pictures.
+//   5. Sends the pictures and every device's checks. The engine emails the platform team a review link
+//      (or puts the design live by itself when the business has auto-ship on and every device passed).
+// The box is put on the website inside the test browser only: nothing on the website changes, the chat box
+// already on it (if any) is left out, and the box talks to a pretend engine (nothing reaches the real one,
+// so no "box is live" emails and no conversations).
+// On GitHub the log is public: the website and business name are hidden (publiclog.ts) and pictures go to the
+// engine only.
+import { readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PICTURES_PER_JOB, PICTURE_MAX_BYTES, type DesignSignals, type DeviceResult } from './contract.ts';
+import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
+import { BROWSER_LABEL, DEVICES, READ_ON, contextOptions, deviceLabel, slug, type BrowserName, type Device } from './devices.ts';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+const SIGNALS_JS = readFileSync(join(HERE, 'signals.js'), 'utf8').replace(/^(\s*\/\/.*\n)+/, '');
+const CHECK_JS = readFileSync(join(HERE, 'check.js'), 'utf8').replace(/^(\s*\/\/.*\n)+/, '');
+const AXE_JS = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+
+/** The pretend engine the box talks to during the check (never a real address: ".invalid" can't exist). */
+const FAKE_HOST = 'chat-box.design-check.invalid';
+const FAKE = `https://${FAKE_HOST}`;
+const KEY = 'pk_design_check';
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const BOX_SHOWS = `(() => { const h = document.querySelector('[data-front-desk-chat]'); return !!(h && h.shadowRoot && h.shadowRoot.querySelector('button.bubble')); })()`;
+const INJECT = `(function () {
+  if (window.top !== window) return;
+  var add = function () {
+    if (document.querySelector('script[data-design-check]')) return;
+    var s = document.createElement('script');
+    s.src = ${JSON.stringify(`${FAKE}/widget.js`)}; s.async = true;
+    s.setAttribute('data-key', ${JSON.stringify(KEY)}); s.setAttribute('data-design-check', '');
+    (document.body || document.documentElement).appendChild(s);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
+})();`;
+
+export interface RunnerOptions {
+  /** The engine's address, e.g. https://engine.example. */
+  engine: string;
+  job: string;
+  /** The job's one-time key (from the dispatch, or "Get a key" for a by-hand run). */
+  key: string;
+  /** The Playwright module. */
+  pw: Any;
+  devices?: Device[];
+  /** A link to this run (GitHub's run page), shown on the review page. https only. */
+  runUrl?: string | null;
+  /** False when another stage (real iPhone Safari on a Mac) reports after this one. */
+  done?: boolean;
+  /** Devices checked at the same time. */
+  concurrency?: number;
+  /** Also keep the pictures and results here (a by-hand run, or GitHub's run download). */
+  saveDir?: string;
+  log?: (line: string) => void;
+  /** A public log (GitHub): no website, business, colours, fonts or problem details in it. Default: on, on GitHub. */
+  publicLog?: boolean;
+  fetch?: typeof fetch;
+}
+
+export interface RunnerOutcome {
+  status: string;
+  website: string;
+  signals: DesignSignals;
+  why: string[];
+  changes: string[];
+  results: DeviceResult[];
+  pictures: string[];
+  notes: string[];
+}
+
+interface Shot { name: string; data: Uint8Array }
+type Check = { name: string; pass: boolean; detail: string };
+
+export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
+  const pub = o.publicLog ?? PUBLIC_LOG;
+  const log = (line: string) => (o.log ?? ((l: string) => console.log(l)))(pub ? redact(line) : line);
+  const f = o.fetch ?? fetch;
+  const base = o.engine.replace(/\/+$/, '');
+  const api = async (method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<Any> => {
+    const headers: Record<string, string> = { Authorization: `Job ${o.key}` };
+    if (raw) headers['Content-Type'] = 'image/png';
+    else if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (o.runUrl && /^https:\/\//.test(o.runUrl)) headers['x-run-url'] = o.runUrl;
+    const res = await f(`${base}/v1/design-jobs/${encodeURIComponent(o.job)}${path}`, { method, headers, body: raw ? new Uint8Array(raw) : body === undefined ? undefined : JSON.stringify(body) });
+    const json = (await res.json().catch(() => ({}))) as Any;
+    if (!res.ok) throw new Error(`The engine answered ${res.status} to ${method} ${path || 'the job'}${json.errors ? `: ${json.errors.join(' ')}` : json.error ? `: ${json.error}` : ''}`);
+    return json;
+  };
+
+  const view = await api('GET', '');
+  const website: string = view.website;
+  hide({ website: [website], business: [view.business] });
+  log(pub ? 'Design job started (the website is hidden in this public log).' : `Design job for ${view.business}: ${website}`);
+  const notes: string[] = [];
+  const launched = new Map<BrowserName, Promise<Any | null>>();
+  const browser = (name: BrowserName) => {
+    if (!launched.has(name)) {
+      launched.set(name, o.pw[name].launch().catch((e: Error) => {
+        notes.push(`${BROWSER_LABEL[name]} isn't installed on this machine (${String(e.message).split('\n')[0]!.slice(0, 120)}).`);
+        return null;
+      }));
+    }
+    return launched.get(name)!;
+  };
+
+  try {
+    const widget = await (await f(`${base}/widget.js`)).text();
+    if (!widget.includes('data-front-desk-chat')) throw new Error('The engine did not send the chat box script.');
+
+    // A page of the website as one device, with the chat box already on it left out, and (with `box`) the
+    // box being checked put on it, talking to the pretend engine.
+    const openPage = async (b: Any, name: BrowserName, device: Parameters<typeof contextOptions>[1], box: Any | null) => {
+      const ctx = await b.newContext({ ...contextOptions(o.pw, device, name), bypassCSP: true, serviceWorkers: 'block' });
+      await ctx.route((url: URL) => url.hostname === FAKE_HOST || /\/widget\.js$/.test(url.pathname) || url.href.startsWith(`${base}/v1/chat/`), async (route: Any) => {
+        const url = new URL(route.request().url());
+        if (url.hostname === FAKE_HOST) {
+          if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+          if (url.pathname === '/widget.js') return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: widget });
+          if (url.pathname === `/v1/chat/${KEY}` && box) return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ ...box, pages: null, nudge: null }) });
+          return route.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: '{}' });
+        }
+        if (url.href.startsWith(`${base}/v1/chat/`)) return route.abort();
+        // Someone's widget.js: through, unless it's a copy of this chat box.
+        try {
+          const res = await route.fetch();
+          const body = await res.text();
+          if (body.includes('data-front-desk-chat')) return route.fulfill({ status: 200, contentType: 'text/javascript', body: '/* left out during the design check */' });
+          return route.fulfill({ response: res, body });
+        } catch {
+          return route.continue().catch(() => {});
+        }
+      });
+      if (box) await ctx.addInitScript({ content: INJECT });
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (err: Error) => { if (String(err.stack ?? '').includes(FAKE_HOST)) errors.push(String(err.message).slice(0, 200)); });
+      await page.goto(website, { waitUntil: 'load', timeout: 45_000 });
+      await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+      return { ctx, page, errors };
+    };
+    const shot = async (page: Any): Promise<Uint8Array> => new Uint8Array(await page.screenshot({ type: 'png', scale: 'css', animations: 'disabled', caret: 'hide', timeout: 20_000 }));
+    const settle = async (page: Any) => {
+      await page.evaluate('document.fonts ? document.fonts.ready.then(() => true) : true').catch(() => {});
+      await page.waitForTimeout(500);
+    };
+
+    // 2-3. Read the website, get the matching design.
+    const chromium = await browser('chromium');
+    if (!chromium) throw new Error('Chromium is needed to read the website, and it isn’t installed on this machine.');
+    const read = async (device: string | (typeof READ_ON)['phone']) => {
+      const { ctx, page } = await openPage(chromium, 'chromium', device, null);
+      try {
+        await page.waitForTimeout(800);
+        return (await page.evaluate(SIGNALS_JS)) as Any;
+      } finally {
+        await ctx.close();
+      }
+    };
+    const wide: Any[] = [];
+    for (const device of READ_ON.computer) wide.push(await read(device));
+    const computer = wide[0];
+    const phone = await read(READ_ON.phone);
+    hide({ website: [computer.url, phone.url, ...wide.map((w) => w.url)] }); // where the website sent the browser, if elsewhere
+    const most = (side: 'bottom-right' | 'bottom-left') => Math.max(...wide.map((w) => w.blocked[side] as number));
+    const signals: DesignSignals = {
+      url: computer.url, title: computer.title, background: computer.background, text: computer.text, brand: computer.brand, brandFrom: computer.brandFrom,
+      candidates: computer.candidates, buttonRadius: computer.buttonRadius, font: computer.font, header: computer.header,
+      computer: { blocked: { 'bottom-right': most('bottom-right'), 'bottom-left': most('bottom-left') } },
+      phone: { blocked: phone.blocked, bottomBar: phone.bottomBar, otherChat: phone.otherChat || wide.some((w) => w.otherChat) },
+    };
+    log(pub ? 'Read the website.' : `Read the website: background ${signals.background ?? '?'}, brand ${signals.brand ?? '?'} (${signals.brandFrom ?? 'not found'}), buttons ${signals.buttonRadius ?? '?'}px, font ${signals.font?.family ?? '?'}${signals.font?.web ? ' (web font)' : ''}.`);
+    const proposal = await api('POST', '/signals', signals);
+    if (pub) log(`New design ready (${proposal.changes.length} change${proposal.changes.length === 1 ? '' : 's'}; the details are on the review page).`);
+    else {
+      log(`New design: ${proposal.changes.length ? proposal.changes.join(', ') : 'no changes'}.`);
+      for (const w of proposal.why as string[]) log(`  - ${w}`);
+    }
+
+    // 4. Every device.
+    const shots: Shot[] = [];
+    const results: DeviceResult[] = [];
+    const tasks = (o.devices ?? DEVICES).flatMap((d) => d.browsers.map((bn) => ({ d, bn })));
+    const checkOne = async ({ d, bn }: { d: Device; bn: BrowserName }) => {
+      let b = await browser(bn);
+      let label = BROWSER_LABEL[bn];
+      let used: BrowserName = bn;
+      if (!b && bn === 'webkit' && !d.browsers.includes('chromium')) {
+        b = await browser('chromium');
+        label = 'Chromium (no WebKit here)';
+        used = 'chromium';
+      }
+      if (!b) return; // Firefox missing: Chromium already checks that screen.
+      const opts = contextOptions(o.pw, d, used);
+      const vp = opts.viewport as { width: number; height: number };
+      const pic = `${slug(d.name)}-${slug(BROWSER_LABEL[used])}`;
+      const lead = d.lead && d.browsers[0] === bn;
+      // One try on this device: its checks, its problems and its pictures.
+      const attempt = async () => {
+        const failed: { name: string; detail: string }[] = [];
+        const mine: Shot[] = [];
+        let count = 0;
+        const add = (checks: Check[]) => { for (const c of checks) { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); } };
+        try {
+          const { ctx, page, errors } = await openPage(b, used, d, proposal.box);
+          try {
+            const shown = await page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false);
+            if (!shown) add([{ name: 'the chat box shows on the page', pass: false, detail: 'no chat bubble after 15 seconds' }]);
+            else {
+              await settle(page);
+              mine.push({ name: `${pic}-after-closed`, data: await shot(page) });
+              await page.addScriptTag({ content: AXE_JS }).catch(() => {});
+              add((await page.evaluate(`(${CHECK_JS})(${JSON.stringify({ phase: 'open', touch: !!opts.hasTouch })})`)) as Check[]);
+              if (lead) mine.push({ name: `${pic}-after-open`, data: await shot(page) });
+              add((await page.evaluate(`(${CHECK_JS})({ "phase": "close" })`)) as Check[]);
+              add([{ name: 'no errors from the chat box', pass: errors.length === 0, detail: errors.join(' | ') || 'none' }]);
+            }
+          } finally {
+            await ctx.close();
+          }
+          if (lead) {
+            // The box as it is now, for "before" pictures.
+            const now = await openPage(b, used, d, view.box);
+            try {
+              if (await now.page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false)) {
+                await settle(now.page);
+                mine.push({ name: `${pic}-before-closed`, data: await shot(now.page) });
+                await now.page.locator('[data-front-desk-chat] button.bubble').click({ timeout: 5_000 });
+                await now.page.waitForTimeout(1_000);
+                mine.push({ name: `${pic}-before-open`, data: await shot(now.page) });
+              }
+            } finally {
+              await now.ctx.close();
+            }
+          }
+        } catch (e) {
+          count++;
+          failed.push({ name: 'the check ran', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
+        }
+        return { failed, count, shots: mine };
+      };
+      // A browser can stumble once (a request it drops, a slow start): a device that fails gets one more try,
+      // and the second try's result counts. A real problem fails both times.
+      let tried = await attempt();
+      if (tried.failed.length) {
+        const first = tried.failed.map((x) => x.name).join(', ');
+        log(`(${d.name} · ${label}: failed (${first}); trying once more)`);
+        tried = await attempt();
+        if (!tried.failed.length) notes.push(`${deviceLabel(d)} · ${label} passed on the second try (the first try failed: ${first}).`);
+      }
+      const { failed, count } = tried;
+      shots.push(...tried.shots);
+      const result: DeviceResult = { device: deviceLabel(d), group: d.group, browser: label, width: vp.width, height: vp.height, pass: failed.length === 0, checks: count, failed: failed.slice(0, 40), picture: pic };
+      results.push(result);
+      const problems = failed.map((x) => (pub ? x.name : `${x.name} (${x.detail})`)).join('; ');
+      log(`${result.pass ? 'passed' : 'FAILED'}  ${d.group} · ${result.device} · ${label} (${vp.width}×${vp.height}): ${count - failed.length} of ${count}${failed.length ? ` — ${problems}` : ''}`);
+    };
+    const queue = [...tasks];
+    await Promise.all(Array.from({ length: Math.max(1, o.concurrency ?? 3) }, async () => {
+      for (let t = queue.shift(); t; t = queue.shift()) await checkOne(t);
+    }));
+
+    // 5. Pictures, then every device's checks.
+    const sent: string[] = [];
+    for (const s of shots) {
+      if (sent.length >= PICTURES_PER_JOB) { notes.push(`More than ${PICTURES_PER_JOB} pictures: the rest were not sent.`); break; }
+      if (s.data.length > PICTURE_MAX_BYTES) { notes.push(`${s.name} was too big to send.`); continue; }
+      await api('PUT', `/pictures/${s.name}`, undefined, s.data);
+      sent.push(s.name);
+    }
+    const order = ['iPhone', 'Android', 'Foldable', 'Tablet', 'Laptop'];
+    results.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.width - b.width || a.browser.localeCompare(b.browser));
+    const out = await api('POST', '/results', { checks: results, done: o.done ?? true });
+    if (o.saveDir) {
+      mkdirSync(o.saveDir, { recursive: true });
+      for (const s of shots) writeFileSync(join(o.saveDir, `${s.name}.png`), s.data);
+      writeFileSync(join(o.saveDir, 'results.json'), JSON.stringify({ website, signals, proposal: { settings: proposal.settings, why: proposal.why, changes: proposal.changes, notes: proposal.notes }, results, notes }, null, 2));
+    }
+    for (const n of notes) log(`Note: ${n}`);
+    const passed = results.filter((r) => r.pass).length;
+    log(`${passed} of ${results.length} device checks passed. ${sent.length} pictures sent. Job status: ${out.status}.`);
+    return { status: out.status, website, signals, why: proposal.why, changes: proposal.changes, results, pictures: sent, notes };
+  } catch (e) {
+    const msg = String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400);
+    await api('POST', '/failed', { error: msg }).catch(() => {});
+    throw e;
+  } finally {
+    for (const p of launched.values()) await p.then((b) => b?.close()).catch(() => {});
+  }
+}
+
+/** Playwright, wherever it is: this project, NODE_PATH, or the machine's global copy. */
+export function findPlaywright(): Any | null {
+  for (const dir of [process.cwd(), ...(process.env.NODE_PATH ?? '').split(':'), '/usr/local/lib/node_modules_global'].filter(Boolean)) {
+    try {
+      return createRequire(join(dir, 'noop.js'))('playwright');
+    } catch {
+      /* not here */
+    }
+  }
+  return null;
+}

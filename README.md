@@ -1,0 +1,66 @@
+# box-checker
+
+A robot that checks a website chat box on every kind of screen before a new design goes live:
+small and large phones, folding phones, tablets, laptops and big screens, in Chromium, WebKit
+(Safari's engine) and Firefox, plus real iPhone Safari on a Mac (Apple's iOS Simulator).
+
+For each screen it opens the website with the new design and checks that:
+- the chat bubble shows, is fully on the screen, and is clear of the website's own buttons and bars;
+- the chat opens, fits on the screen, and its message box is visible;
+- text fields are big enough that phones don't zoom in;
+- nothing sticks out sideways, and the page scrolls again after the chat closes;
+- it is readable and usable for everyone (automatic accessibility checks, axe-core, WCAG 2.2 AA);
+- the chat box shows no errors.
+
+It takes a picture of each screen and sends the pictures and results back for a person to review.
+
+## Why this repository is public
+
+GitHub runs public repositories' robots for free. Only the checking robot is here. The service it
+works for, its data, its settings and every key stay private, somewhere else.
+
+## Safety
+
+| Risk | What stops it |
+|---|---|
+| Someone steals a password from here | There is none. Each run proves who it is with a short-lived ID that GitHub signs, and gets a key for one job, for 3 hours. |
+| A copy (fork) of this repository pretends to be the robot | The service checks GitHub's signature, this repository's exact name and number, the `main` branch, this workflow file, and that a person or the service pressed "Run workflow". A copy fails every one. |
+| A client's website shows in the public logs | The robot hides every form of the website address and the business name. GitHub masks them too. Pictures, colours, fonts and problem details never go in the log; they go to the private review page only. |
+| A run keeps files with client data | It keeps none. No files are saved on GitHub. |
+| A package or action is swapped for a bad one | Actions are pinned to exact versions by their full code fingerprint (commit), all made by GitHub. Packages are pinned to exact versions in `package-lock.json` and come from the npm registry only. Install scripts are turned off. |
+| A stranger changes the robot | Only the owners can change `main` or press "Run workflow". Pull requests from strangers never run anything here. |
+| A run reaches more than it needs | Each stage may only read this code and ask GitHub for its ID. Nothing else. |
+
+## Run it by hand
+
+On any computer with Node 22:
+
+```bash
+npm ci --ignore-scripts
+npx playwright install chromium webkit firefox
+DESIGN_ENGINE=https://ENGINE DESIGN_JOB=<job number> DESIGN_JOB_KEY=<key> npx tsx src/run.ts
+```
+
+The key comes from the private review page ("Get a key"). Real iPhone Safari needs a Mac with Xcode:
+`npx tsx src/iphone.ts` with the same three settings.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `src/claim.ts` | Shows GitHub's signed ID to the service and gets the job's key. |
+| `src/run.ts`, `src/runner.ts` | Reads the website, then checks every screen. |
+| `src/devices.ts` | The list of screens. |
+| `src/check.js`, `src/signals.js` | What runs inside the page: the checks, and reading the website's look. |
+| `src/iphone.ts`, `src/safari-stage.ts`, `src/simulator.ts` | Real iPhone Safari on a Mac. |
+| `src/publiclog.ts` | Hides the website and business name in the public log. |
+| `src/contract.ts` | The limits and shapes the service expects. |
+| `.github/workflows/check-box.yml` | The robot's run on GitHub. |
+
+## Reporting a security problem
+
+See [SECURITY.md](SECURITY.md).
+
+## License
+
+No license is granted. You may read the code here; all rights are reserved.
