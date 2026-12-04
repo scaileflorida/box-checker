@@ -68,7 +68,10 @@ jobs:
         env:
           DESIGN_JOB: ${{ inputs.job }}
         run: npx tsx src/claim.ts
+      # GitHub's Ubuntu download server is sometimes very slow (December 4: about 30 KB/s, normally 2 minutes in all).
+      # Then this stage stops after 15 minutes and tells the engine, and the job can run again.
       - name: Browsers (Chromium, WebKit, Firefox)
+        timeout-minutes: 15
         run: npx playwright install --with-deps chromium webkit firefox
       - name: The website, then every device
         env:
@@ -76,15 +79,15 @@ jobs:
           DESIGN_DEVICES: ${{ inputs.devices }}
           DESIGN_DONE: ${{ inputs.iphones == 'skip' && 'true' || 'false' }}
         run: npx tsx src/run.ts
-      # If this stage broke before the robot could say so (the robot reports its own problems).
+      # If this stage broke or ran out of time before the robot could say so (the robot reports its own problems).
       - name: Tell the engine this stage stopped
-        if: failure()
+        if: failure() || cancelled()
         env:
           DESIGN_JOB: ${{ inputs.job }}
         run: |
           [ -n "${DESIGN_JOB_KEY:-}" ] || exit 0
           curl -sS -o /dev/null -X POST -H "Authorization: Job $DESIGN_JOB_KEY" -H 'Content-Type: application/json' \
-            --data '{"error":"The check stopped on GitHub before it could finish (see the run)."}' \
+            --data '{"error":"The check stopped on GitHub before it could finish (out of time or a problem; see the run)."}' \
             "$DESIGN_ENGINE/v1/design-jobs/$DESIGN_JOB/failed" || true
 
   iphone:
