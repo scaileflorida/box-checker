@@ -276,7 +276,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
           }
         } catch (e) {
           count++;
-          failed.push({ name: 'the check ran', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
+          failed.push({ name: 'the check finished', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
         }
         return { failed, count, shots: mine, beforeNote };
       };

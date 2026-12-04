@@ -104,7 +104,7 @@ function pageScript(local: string): string {
         checks = checks.concat(await CHECK({ phase: 'close' }));
       }
     } catch (e) {
-      checks.push({ name: 'the check ran', pass: false, detail: String(e && e.message || e).slice(0, 300) });
+      checks.push({ name: 'the check finished', pass: false, detail: String(e && e.message || e).slice(0, 300) });
     }
     await post('/__result', { checks: checks, width: document.documentElement.clientWidth || innerWidth, height: innerHeight, userAgent: navigator.userAgent });
   }
@@ -207,7 +207,7 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
         const failed = checks.filter((c) => !c.pass).map((c) => ({ name: c.name.slice(0, 200), detail: c.detail.slice(0, 500) }));
         return { device: phone.name.slice(0, 80), group: 'iPhone', browser: phone.browser.slice(0, 40), width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)), pass: failed.length === 0, checks: checks.length, failed: failed.slice(0, 40), picture };
       };
-      if (!page) { results.push(result([{ name: 'the check ran', pass: false, detail: pageProblem }])); continue; }
+      if (!page) { results.push(result([{ name: 'the check finished', pass: false, detail: pageProblem }])); continue; }
       log(`${phone.name}: opening the page…`);
       const shots: { name: string; data: Uint8Array }[] = [];
       const seen = new Set<string>();
@@ -234,7 +234,7 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
         const last = await phone.shot().catch(() => null);
         if (last) pictures.push({ name: `${picture}-stuck`, data: last });
         const detail = `${String((e as Error).message ?? e)}: ${howFar(seen)}.${last ? ' A picture of the screen at that moment is with the pictures (“stuck”).' : ''}`;
-        results.push(result([{ name: 'the check ran', pass: false, detail: detail.slice(0, 500) }]));
+        results.push(result([{ name: 'the check finished', pass: false, detail: detail.slice(0, 500) }]));
         log(`FAILED  iPhone · ${phone.name}${pub ? ` (${howFar(seen)})` : `: ${detail}`}`);
       } finally {
         current = null;
@@ -269,7 +269,7 @@ export async function reportStageProblem(o: { engine: string; job: string; key: 
   const url = `${o.engine.replace(/\/+$/, '')}/v1/design-jobs/${encodeURIComponent(o.job)}`;
   const headers = { Authorization: `Job ${o.key}`, 'Content-Type': 'application/json' };
   const detail = `The real-iPhone stage didn’t run: ${problem}`.slice(0, 500);
-  const check: DeviceResult = { device: 'Real iPhones', group: 'iPhone', browser: 'iPhone Safari', width: 1, height: 1, pass: false, checks: 1, failed: [{ name: 'the check ran', detail }] };
+  const check: DeviceResult = { device: 'Real iPhones', group: 'iPhone', browser: 'iPhone Safari', width: 1, height: 1, pass: false, checks: 1, failed: [{ name: 'the check finished', detail }] };
   const res = await f(`${url}/results`, { method: 'POST', headers, body: JSON.stringify({ checks: [check], done: true }) }).catch(() => null);
   if (res?.ok) return;
   await f(`${url}/failed`, { method: 'POST', headers, body: JSON.stringify({ error: detail }) }).catch(() => null);
