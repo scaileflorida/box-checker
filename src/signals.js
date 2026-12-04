@@ -43,6 +43,40 @@
     return [255, 255, 255, 1];
   }
 
+  // Things on the page that aren't the website's own look: another chat, a cookie notice, an accessibility button,
+  // a "back to top" button. Their colours and corners never count for the brand (request 10, from the skill's trials).
+  var COOKIE = /cookie|consent|gdpr|privacy choices|we use cookies/i;
+  var A11Y = /accessib|accesib|a11y|userway|equalweb|audioeye/i;
+  var TOTOP = /\b(back|scroll|go)[-_ ]?to[-_ ]?top\b|\bto[-_]?top\b|totop|scroll[-_]?top|volver arriba|ir arriba/i;
+  var CHATWORD = /chat|text us|message us|escr[ií]benos|messenger|whatsapp/i;
+  var CHATS = '#intercom-container, .intercom-lightweight-app, #hubspot-messages-iframe-container, #tidio-chat, iframe[src*="tawk.to"], #crisp-chatbox, .crisp-client, #drift-widget, #fc_frame, #chat-widget-container, #podium-website-widget, iframe[src*="podium"], .zEWidget-launcher, iframe#launcher, [id^="birdeye"]';
+  /** An element's names: id, class, label, title. */
+  function tags(n) { return [n.id, n.getAttribute('class'), n.getAttribute('aria-label'), n.getAttribute('title'), n.tagName === 'IFRAME' ? n.title : ''].join(' '); }
+  /** Something small floating on the page that calls itself a chat (by its words, label, names or an iframe's title inside). */
+  function chatty(n, r) {
+    if (r.width * r.height > 0.25 * W * H) return false;
+    var inner = n.querySelector ? n.querySelector('iframe') : null;
+    return CHATWORD.test(words(n) + ' ' + tags(n) + ' ' + (inner ? inner.title : ''));
+  }
+  /** What `n` belongs to when it isn't the website's own: 'chat', 'cookie notice', 'accessibility' or 'back to top'; else ''. */
+  function widget(n) {
+    var chain = [], f = null;
+    for (var e = n, d = 0; e && e.nodeType === 1 && e !== document.body && d < 15; e = e.parentElement, d++) {
+      try { if (e.matches(CHATS)) return 'chat'; } catch (x) { /* an old browser */ }
+      chain.push(e);
+      var p = getComputedStyle(e).position;
+      if (p === 'fixed' || p === 'sticky' || e.getAttribute('role') === 'dialog' || e.getAttribute('role') === 'alertdialog' || e.getAttribute('aria-modal') === 'true') { f = e; break; }
+    }
+    if (!f) return '';
+    var names = chain.map(tags).join(' ');
+    if (COOKIE.test((f.innerText || '').slice(0, 600)) || COOKIE.test(names)) return 'cookie notice';
+    if (getComputedStyle(f).position !== 'fixed') return '';
+    if (A11Y.test(names)) return 'accessibility';
+    if (TOTOP.test(names) || /^[↑⬆▲^⌃]$/.test(words(n))) return 'back to top';
+    if (chatty(f, f.getBoundingClientRect())) return 'chat';
+    return '';
+  }
+
   /** How far down a top bar that stays on screen reaches right now, in px (0 = none). Cookie notices go away, so they don't count. */
   function topBar() {
     var b = 0, every = document.body ? document.body.getElementsByTagName('*') : [];
@@ -104,17 +138,37 @@
     o.weight += weight;
     if (weight > o.best) { o.best = weight; o.from = from; }
   }
+  /** The colours at both ends of a gradient background ("linear-gradient(90deg, rgb(…), rgb(…))"), or null. */
+  function gradientEnds(img) {
+    if (!img || img.indexOf('gradient(') < 0) return null;
+    var found = img.match(/(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|#[0-9a-f]{3,8}\b/gi);
+    if (!found || found.length < 2) return null;
+    var ends = [rgba(found[0]), rgba(found[found.length - 1])];
+    return ends[0] && ends[1] && ends[0][3] > 0.6 && ends[1][3] > 0.6 ? ends : null;
+  }
+  var countable = function (c) { return sat(c) >= 40 || (bg && dist(c, bg) > 100); };
   var clickables = document.querySelectorAll('a, button, [role=button], input[type=submit], input[type=button]');
   for (var ci = 0; ci < clickables.length && ci < 600; ci++) {
     var n = clickables[ci]; if (ours(n)) continue;
     var r = n.getBoundingClientRect(); if (!shown(n, r)) continue;
+    if (widget(n)) continue; // another chat, a cookie notice, an accessibility or "back to top" button
     var s = getComputedStyle(n), label = words(n), cta = CTA.test(label);
-    var own = rgba(s.backgroundColor);
-    if (own && own[3] > 0.6 && (sat(own) >= 40 || (bg && dist(own, bg) > 100))) {
+    var own = rgba(s.backgroundColor), grad = own && own[3] > 0.6 ? null : gradientEnds(s.backgroundImage);
+    var size = Math.min(r.width * r.height, 40000) * (cta ? 3 : 1);
+    if (own && own[3] > 0.6 && countable(own)) {
       // A filled button. Greys and black count for less than colours.
-      var w = Math.min(r.width * r.height, 40000) * (cta ? 3 : 1) * (sat(own) >= 40 ? 1 : 0.4);
+      var w = size * (sat(own) >= 40 ? 1 : 0.4);
       add(own, w, label ? 'the “' + label + '” button' : 'the website’s buttons');
-      buttons.push({ n: n, r: r, s: s, w: w, c: hex(own) });
+      buttons.push({ n: n, r: r, s: s, w: w, cs: [hex(own)] });
+    } else if (grad && (countable(grad[0]) || countable(grad[1]))) {
+      // A gradient button: both ends count, each like a button of that colour.
+      var gw = 0;
+      grad.forEach(function (c) {
+        if (!countable(c)) return;
+        var cw = size * (sat(c) >= 40 ? 1 : 0.4); gw = Math.max(gw, cw);
+        add(c, cw, (label ? 'the “' + label + '” button' : 'the website’s buttons') + ' (gradient)');
+      });
+      buttons.push({ n: n, r: r, s: s, w: gw, cs: grad.map(hex) });
     } else if (n.tagName === 'A') {
       var fg = rgba(s.color);
       if (fg && sat(fg) >= 60) add(fg, Math.max(4, Math.min(label.length, 40)) * 30, 'the website’s links');
@@ -125,7 +179,7 @@
 
   // 4. Corners: the main button's corner radius (999 = pill-shaped).
   var radius = null;
-  var main = buttons.filter(function (b) { return brand && b.c === brand.color; }).sort(function (a, b) { return b.w - a.w; })[0] || buttons.sort(function (a, b) { return b.w - a.w; })[0];
+  var main = buttons.filter(function (b) { return brand && b.cs.indexOf(brand.color) >= 0; }).sort(function (a, b) { return b.w - a.w; })[0] || buttons.sort(function (a, b) { return b.w - a.w; })[0];
   if (main) {
     var raw = main.s.borderTopLeftRadius || '0';
     var px = raw.indexOf('%') > 0 ? (parseFloat(raw) / 100) * main.r.width : parseFloat(raw) || 0;
@@ -185,14 +239,14 @@
     return Math.min(2000, Math.round(h));
   }
   var bottomBar = fixed.some(function (f) { return f.r.width >= 0.6 * W && f.r.bottom >= H - 4 && f.r.height <= 200; });
-  var CHATS = '#intercom-container, .intercom-lightweight-app, #hubspot-messages-iframe-container, #tidio-chat, iframe[src*="tawk.to"], #crisp-chatbox, .crisp-client, #drift-widget, #fc_frame, #chat-widget-container, #podium-website-widget, iframe[src*="podium"], .zEWidget-launcher, iframe#launcher, [id^="birdeye"]';
   var otherChat = false;
   try { document.querySelectorAll(CHATS).forEach(function (c) { if (!ours(c) && shown(c, c.getBoundingClientRect())) otherChat = true; }); } catch (e) { /* an old browser without the "i" flag */ }
-  // Something floating in a bottom corner that's round on its own, or says "chat" or "text us" (a chat we don't know by name).
+  // Something floating in a bottom corner that calls itself a chat ("Chat", "Text us", a chat label or name): a chat
+  // we don't know by name. A round button alone isn't one (accessibility and "back to top" buttons are round too);
+  // the box keeps clear of those anyway (blocked).
   fixed.forEach(function (f) {
-    var fr = f.r, roundish = fr.width >= 36 && fr.width <= 100 && Math.abs(fr.width - fr.height) <= 24;
-    var says = /chat|text us|message us|escr[ií]benos/i.test(words(f.e) + ' ' + (f.e.getAttribute('title') || '') + ' ' + (f.e.tagName === 'IFRAME' ? f.e.title : ''));
-    if ((roundish || says) && fr.bottom > H - ZONE_H && (fr.right > W - ZONE_W || fr.left < ZONE_W)) otherChat = true;
+    var fr = f.r;
+    if (fr.bottom > H - ZONE_H && (fr.right > W - ZONE_W || fr.left < ZONE_W) && chatty(f.e, fr) && !/accessibility|back to top/.test(widget(f.e))) otherChat = true;
   });
 
   return {
