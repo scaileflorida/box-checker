@@ -24,6 +24,16 @@ export interface DeviceResult {
   picture?: string;
 }
 
+/** What the robot is doing right now (sent every few seconds while it runs; the dashboard shows it). */
+export const PROGRESS_STAGES = ['website', 'devices', 'iphone', 'pictures'] as const;
+export interface RunnerProgress {
+  stage: (typeof PROGRESS_STAGES)[number];
+  /** The devices being checked right now ("iPhone 15 · WebKit"), at most 8, plain text. */
+  now: string[];
+  done: number;
+  total: number;
+}
+
 type Corners = { 'bottom-right': number; 'bottom-left': number };
 
 /** What the robot saw on the website. A detail the site doesn't show is null (the box keeps its setting). */

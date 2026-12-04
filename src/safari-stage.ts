@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { PICTURE_MAX_BYTES, type DeviceResult } from './contract.ts';
 import { slug } from './devices.ts';
+import { progressReporter } from './runner.ts';
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -135,11 +136,14 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
   const widget = await (await f(`${base}/widget.js`)).text();
   if (!widget.includes('data-front-desk-chat')) throw new Error('The engine did not send the chat box script.');
   const box = JSON.stringify({ ...view.proposed, pages: null, nudge: null });
+  const progress = progressReporter((p) => api('POST', '/progress', p));
   log(pub ? 'Real iPhone Safari check started (the website is hidden in this public log).' : `Real iPhone Safari check for ${view.business}: ${view.website}`);
 
-  let current: { phone: Phone; shots: { name: string; data: Uint8Array }[]; done: (r: Report) => void } | null = null;
+  let current: { phone: Phone; shots: { name: string; data: Uint8Array }[]; done: (r: Report) => void; seen: Set<string> } | null = null;
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
+    // What the phone asked for, so a phone that never reports back can say how far it got.
+    current?.seen.add(url.pathname === '/' ? 'page' : url.pathname.startsWith('/v1/chat/') ? 'box settings' : url.pathname.replace(/^\/(__)?/, ''));
     const send = (status: number, type: string, body: string) => { res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
     if (req.method === 'GET' && url.pathname === '/') return send(200, 'text/html; charset=utf-8', page ?? '');
     if (url.pathname === '/widget.js') return send(200, 'text/javascript; charset=utf-8', widget);
@@ -186,8 +190,18 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
 
   const results: DeviceResult[] = [];
   const pictures: { name: string; data: Uint8Array }[] = [];
+  // How far a phone got before it went quiet, in plain words.
+  const howFar = (seen: Set<string>) => {
+    if (!seen.has('page')) return 'Safari never asked for the page';
+    if (!seen.has('check.js')) return 'Safari got the page but never reached its end (the website’s own scripts may have stopped it, or the page left)';
+    if (!seen.has('widget.js')) return 'the page ran the check but never asked for the chat box';
+    if (!seen.has('box settings')) return 'the chat box started but never asked for its settings';
+    if (!seen.has('shot')) return 'the chat box loaded but the check never got going (the page may be too busy)';
+    return 'the check started (the first picture was taken) but never finished';
+  };
   try {
-    for (const phone of o.phones) {
+    for (const [i, phone] of o.phones.entries()) {
+      progress.set({ stage: 'iphone', now: [phone.name], done: i, total: o.phones.length }, true);
       const picture = `${slug(phone.name)}-iphone-safari`;
       const result = (checks: Check[], width = 0, height = 0): DeviceResult => {
         const failed = checks.filter((c) => !c.pass).map((c) => ({ name: c.name.slice(0, 200), detail: c.detail.slice(0, 500) }));
@@ -196,11 +210,12 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
       if (!page) { results.push(result([{ name: 'the check ran', pass: false, detail: pageProblem }])); continue; }
       log(`${phone.name}: opening the page…`);
       const shots: { name: string; data: Uint8Array }[] = [];
+      const seen = new Set<string>();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const reported = new Promise<Report>((done, fail) => {
           timer = setTimeout(() => fail(new Error(`Safari did not report back within ${Math.round((o.timeoutMs ?? 240_000) / 60_000)} minutes`)), o.timeoutMs ?? 240_000);
-          current = { phone, shots, done: (r) => { clearTimeout(timer); done(r); } };
+          current = { phone, shots, done: (r) => { clearTimeout(timer); done(r); }, seen };
         });
         reported.catch(() => {});
         await phone.open(`${local}/`);
@@ -211,8 +226,12 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
         log(`${one.pass ? 'passed' : 'FAILED'}  iPhone · ${phone.name} · ${phone.browser} (${one.width}×${one.height}): ${one.checks - one.failed.length} of ${one.checks}${one.failed.length ? ` — ${one.failed.map((x) => (pub ? x.name : `${x.name} (${x.detail})`)).join('; ')}` : ''}`);
       } catch (e) {
         clearTimeout(timer);
-        results.push(result([{ name: 'the check ran', pass: false, detail: String((e as Error).message ?? e).slice(0, 400) }]));
-        log(`FAILED  iPhone · ${phone.name}${pub ? '' : `: ${(e as Error).message}`}`);
+        // What the phone showed when it went quiet: one picture, so the review can see why.
+        const last = await phone.shot().catch(() => null);
+        if (last) pictures.push({ name: `${picture}-stuck`, data: last });
+        const detail = `${String((e as Error).message ?? e)}: ${howFar(seen)}.${last ? ' A picture of the screen at that moment is with the pictures (“stuck”).' : ''}`;
+        results.push(result([{ name: 'the check ran', pass: false, detail: detail.slice(0, 500) }]));
+        log(`FAILED  iPhone · ${phone.name}${pub ? ` (${howFar(seen)})` : `: ${detail}`}`);
       } finally {
         current = null;
         await phone.close().catch(() => {});
@@ -222,6 +241,9 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
     server.close();
   }
 
+  progress.set({ stage: 'pictures', now: [], done: o.phones.length, total: o.phones.length }, true);
+  await progress.flush();
+  progress.stop();
   const sent: string[] = [];
   for (const p of pictures) {
     if (p.data.length > PICTURE_MAX_BYTES) { log(`(${p.name} was too big to send)`); continue; }

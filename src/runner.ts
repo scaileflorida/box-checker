@@ -18,7 +18,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PICTURES_PER_JOB, PICTURE_MAX_BYTES, type DesignSignals, type DeviceResult } from './contract.ts';
+import { PICTURES_PER_JOB, PICTURE_MAX_BYTES, type DesignSignals, type DeviceResult, type RunnerProgress } from './contract.ts';
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
 import { BROWSER_LABEL, DEVICES, READ_ON, contextOptions, deviceLabel, slug, type BrowserName, type Device } from './devices.ts';
 
@@ -35,6 +35,7 @@ const FAKE = `https://${FAKE_HOST}`;
 const KEY = 'pk_design_check';
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const BOX_SHOWS = `(() => { const h = document.querySelector('[data-front-desk-chat]'); return !!(h && h.shadowRoot && h.shadowRoot.querySelector('button.bubble')); })()`;
+const OPEN_BUBBLE = `(() => { const h = document.querySelector('[data-front-desk-chat]'); const b = h && h.shadowRoot && h.shadowRoot.querySelector('button.bubble'); if (b) b.click(); return !!b; })()`;
 const INJECT = `(function () {
   if (window.top !== window) return;
   var add = function () {
@@ -102,6 +103,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
 
   const view = await api('GET', '');
   const website: string = view.website;
+  const progress = progressReporter((p) => api('POST', '/progress', p));
   hide({ website: [website], business: [view.business] });
   log(pub ? 'Design job started (the website is hidden in this public log).' : `Design job for ${view.business}: ${website}`);
   const notes: string[] = [];
@@ -115,6 +117,10 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     }
     return launched.get(name)!;
   };
+  // A browser that stops loading pages (it happens on GitHub's machines after a while) gets replaced: a device
+  // that failed is tried again in a fresh browser, and if that works, the fresh one is used from then on.
+  const retired: Promise<Any | null>[] = [];
+  const freshBrowser = (name: BrowserName) => o.pw[name].launch().catch(() => null) as Promise<Any | null>;
 
   try {
     const widget = await (await f(`${base}/widget.js`)).text();
@@ -158,6 +164,8 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     };
 
     // 2-3. Read the website, get the matching design.
+    const tasks = (o.devices ?? DEVICES).flatMap((d) => d.browsers.map((bn) => ({ d, bn })));
+    progress.set({ stage: 'website', now: [], done: 0, total: tasks.length }, true);
     const chromium = await browser('chromium');
     if (!chromium) throw new Error('Chromium is needed to read the website, and it isn’t installed on this machine.');
     const read = async (device: string | (typeof READ_ON)['phone']) => {
@@ -192,7 +200,10 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     // 4. Every device.
     const shots: Shot[] = [];
     const results: DeviceResult[] = [];
-    const tasks = (o.devices ?? DEVICES).flatMap((d) => d.browsers.map((bn) => ({ d, bn })));
+    const active = new Set<string>();
+    let handled = 0; // checked, or skipped because that browser isn't on this machine
+    const tell = (now = false) => progress.set({ stage: 'devices', now: [...active].slice(0, 8), done: handled, total: tasks.length }, now);
+    tell(true);
     const checkOne = async ({ d, bn }: { d: Device; bn: BrowserName }) => {
       let b = await browser(bn);
       let label = BROWSER_LABEL[bn];
@@ -202,15 +213,19 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
         label = 'Chromium (no WebKit here)';
         used = 'chromium';
       }
-      if (!b) return; // Firefox missing: Chromium already checks that screen.
+      if (!b) { handled++; tell(); return; } // Firefox missing: Chromium already checks that screen.
       const opts = contextOptions(o.pw, d, used);
       const vp = opts.viewport as { width: number; height: number };
       const pic = `${slug(d.name)}-${slug(BROWSER_LABEL[used])}`;
       const lead = d.lead && d.browsers[0] === bn;
-      // One try on this device: its checks, its problems and its pictures.
-      const attempt = async () => {
+      const doing = `${d.name} · ${label}`.slice(0, 80);
+      active.add(doing);
+      tell();
+      // One try on this device, in browser `b`: its checks, its problems and its pictures.
+      const attempt = async (b: Any) => {
         const failed: { name: string; detail: string }[] = [];
         const mine: Shot[] = [];
+        let beforeNote = '';
         let count = 0;
         const add = (checks: Check[]) => { for (const c of checks) { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); } };
         try {
@@ -230,42 +245,62 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
           } finally {
             await ctx.close();
           }
-          if (lead) {
-            // The box as it is now, for "before" pictures.
-            const now = await openPage(b, used, d, view.box);
+          if (lead && !failed.length) {
+            // The box as it is now, for the "before" pictures. Only pictures: a problem here is a note, never a failed device.
+            const wanted = [`${pic}-before-closed`, `${pic}-before-open`];
             try {
-              if (await now.page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false)) {
-                await settle(now.page);
-                mine.push({ name: `${pic}-before-closed`, data: await shot(now.page) });
-                await now.page.locator('[data-front-desk-chat] button.bubble').click({ timeout: 5_000 });
-                await now.page.waitForTimeout(1_000);
-                mine.push({ name: `${pic}-before-open`, data: await shot(now.page) });
+              const now = await openPage(b, used, d, view.box);
+              try {
+                if (await now.page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false)) {
+                  await settle(now.page);
+                  mine.push({ name: wanted[0]!, data: await shot(now.page) });
+                  // Opened the way the checks open it (a click from inside the page), not by aiming the mouse at it.
+                  await now.page.evaluate(OPEN_BUBBLE);
+                  await now.page.waitForTimeout(1_000);
+                  mine.push({ name: wanted[1]!, data: await shot(now.page) });
+                }
+              } finally {
+                await now.ctx.close();
               }
-            } finally {
-              await now.ctx.close();
+            } catch (e) {
+              beforeNote = String((e as Error).message ?? e).split('\n')[0]!.slice(0, 160);
             }
+            const missing = wanted.filter((w) => !mine.some((m) => m.name === w));
+            if (missing.length) beforeNote = `${deviceLabel(d)} · ${label}: no ${missing.length === 2 ? '“before” pictures' : '“before, open” picture'}${beforeNote ? ` (${beforeNote})` : ''}.`;
           }
         } catch (e) {
           count++;
           failed.push({ name: 'the check ran', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
         }
-        return { failed, count, shots: mine };
+        return { failed, count, shots: mine, beforeNote };
       };
       // A browser can stumble once (a request it drops, a slow start): a device that fails gets one more try,
       // and the second try's result counts. A real problem fails both times.
-      let tried = await attempt();
+      let tried = await attempt(b);
       if (tried.failed.length) {
         const first = tried.failed.map((x) => x.name).join(', ');
-        log(`(${d.name} · ${label}: failed (${first}); trying once more)`);
-        tried = await attempt();
-        if (!tried.failed.length) notes.push(`${deviceLabel(d)} · ${label} passed on the second try (the first try failed: ${first}).`);
+        log(`(${d.name} · ${label}: failed (${first}); trying once more in a fresh browser)`);
+        const fresh = await freshBrowser(used);
+        tried = await attempt(fresh ?? b);
+        if (!tried.failed.length) {
+          notes.push(`${deviceLabel(d)} · ${label} passed on the second try, in a fresh browser (the first try failed: ${first}).`);
+          // The fresh browser works: the devices still to come use it. The old one closes at the end.
+          if (fresh && launched.get(used) && (await launched.get(used)) === b) {
+            retired.push(launched.get(used)!);
+            launched.set(used, Promise.resolve(fresh));
+          } else if (fresh) await fresh.close().catch(() => {});
+        } else if (fresh) await fresh.close().catch(() => {});
       }
+      if (tried.beforeNote) notes.push(tried.beforeNote);
       const { failed, count } = tried;
       shots.push(...tried.shots);
       const result: DeviceResult = { device: deviceLabel(d), group: d.group, browser: label, width: vp.width, height: vp.height, pass: failed.length === 0, checks: count, failed: failed.slice(0, 40), picture: pic };
       results.push(result);
       const problems = failed.map((x) => (pub ? x.name : `${x.name} (${x.detail})`)).join('; ');
       log(`${result.pass ? 'passed' : 'FAILED'}  ${d.group} · ${result.device} · ${label} (${vp.width}×${vp.height}): ${count - failed.length} of ${count}${failed.length ? ` — ${problems}` : ''}`);
+      active.delete(doing);
+      handled++;
+      tell();
     };
     const queue = [...tasks];
     await Promise.all(Array.from({ length: Math.max(1, o.concurrency ?? 3) }, async () => {
@@ -273,6 +308,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     }));
 
     // 5. Pictures, then every device's checks.
+    progress.set({ stage: 'pictures', now: [], done: tasks.length, total: tasks.length }, true);
     const sent: string[] = [];
     for (const s of shots) {
       if (sent.length >= PICTURES_PER_JOB) { notes.push(`More than ${PICTURES_PER_JOB} pictures: the rest were not sent.`); break; }
@@ -282,6 +318,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     }
     const order = ['iPhone', 'Android', 'Foldable', 'Tablet', 'Laptop'];
     results.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || a.width - b.width || a.browser.localeCompare(b.browser));
+    await progress.flush();
     const out = await api('POST', '/results', { checks: results, done: o.done ?? true });
     if (o.saveDir) {
       mkdirSync(o.saveDir, { recursive: true });
@@ -297,11 +334,43 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     await api('POST', '/failed', { error: msg }).catch(() => {});
     throw e;
   } finally {
-    for (const p of launched.values()) await p.then((b) => b?.close()).catch(() => {});
+    progress.stop();
+    for (const p of [...launched.values(), ...retired]) await p.then((b) => b?.close()).catch(() => {});
   }
 }
 
 /** Playwright, wherever it is: this project, NODE_PATH, or the machine's global copy. */
+/**
+ * Tells the engine what the robot is doing, at most every 10 seconds (the latest news wins; `now` sends at once).
+ * It never holds the check up: a problem sending is ignored (an older engine without this simply says no).
+ */
+export function progressReporter(send: (p: RunnerProgress) => Promise<unknown>, everyMs = 10_000) {
+  let last = 0;
+  let latest: RunnerProgress | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let sending: Promise<unknown> = Promise.resolve();
+  const go = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (!latest) return;
+    const body = latest;
+    latest = null;
+    last = Date.now();
+    sending = sending.then(() => send(body)).catch(() => {});
+  };
+  return {
+    set(p: RunnerProgress, now = false) {
+      latest = { ...p, now: p.now.map((x) => x.slice(0, 80)).slice(0, 8), done: Math.min(p.done, p.total) };
+      if (now || Date.now() - last >= everyMs) go();
+      else if (!timer) timer = setTimeout(go, everyMs - (Date.now() - last));
+    },
+    /** Sends any news still waiting, and waits until it's sent. */
+    async flush() { go(); await sending; },
+    /** No more news (the check ended). */
+    stop() { if (timer) clearTimeout(timer); timer = null; latest = null; },
+  };
+}
+
 export function findPlaywright(): Any | null {
   for (const dir of [process.cwd(), ...(process.env.NODE_PATH ?? '').split(':'), '/usr/local/lib/node_modules_global'].filter(Boolean)) {
     try {
