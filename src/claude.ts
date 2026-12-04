@@ -6,8 +6,9 @@
 // come from the engine (GET /v1/design-jobs/:id/skill) and go in a folder outside it. Read is the only tool, and
 // --restricted keeps it inside those two folders (so it can't read the plan token). Never --bare: it ignores the
 // plan's token. Model and effort come from GitHub settings (DESIGNER_MODEL, DESIGNER_EFFORT), never from files.
-// A call that takes more than 10 minutes is stopped and counts as failed. Nothing here is printed: the input, the
-// answer and Claude's notes go to the engine only (the robot's log on GitHub is public).
+// A call that takes more than 10 minutes is stopped and counts as failed. A call stopped by the plan's usage limit
+// says so (`limit`): the robot doesn't ask again, the engine waits for the reset. Nothing here is printed: the
+// input, the answer and Claude's notes go to the engine only (the robot's log on GitHub is public).
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,7 +27,13 @@ export interface DesignerPicture {
   height: number;
   note?: string;
 }
-export interface DesignerCall { answer?: unknown; failure?: string; seconds: number }
+export interface DesignerCall {
+  answer?: unknown;
+  failure?: string;
+  /** The call failed on the owners' plan's usage limit; when it resets, if `claude` said. */
+  limit?: { resetsAt?: string };
+  seconds: number;
+}
 export interface Designer {
   /** One call: the engine's input (without pictures) and the pictures. Never throws: a problem comes back as `failure`. */
   call(input: Record<string, unknown>, pictures: DesignerPicture[]): Promise<DesignerCall>;
@@ -73,8 +80,23 @@ export function claudeArgs(o: { prompt: string; skillDir: string; schema: unknow
   ];
 }
 
+/** Words `claude` uses when the plan's usage limit stops a call. */
+const LIMIT_WORDS = /usage limit|rate limit|limit reached|hit your limit|limit will reset|out of (extra )?usage|too many requests|\b429\b/i;
+
+/**
+ * Whether a failed call's words say the plan's usage limit stopped it, and when it resets if they say (a Unix time
+ * after "|", or an ISO time; only one from now to 8 days ahead counts).
+ */
+export function limitOf(text: string, now = Date.now()): { resetsAt?: string } | undefined {
+  if (!LIMIT_WORDS.test(text)) return undefined;
+  const unix = /\|\s*(\d{10})\b/.exec(text)?.[1];
+  const iso = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})/.exec(text)?.[0];
+  const at = unix ? Number(unix) * 1000 : iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(at) && at > now && at - now < 8 * 86_400_000 ? { resetsAt: new Date(at).toISOString() } : {};
+}
+
 /** The answer in `claude -p --output-format json`'s result (its structured output), or why there's none. */
-export function readResult(stdout: string): { answer?: unknown; failure?: string } {
+export function readResult(stdout: string): { answer?: unknown; failure?: string; limit?: { resetsAt?: string } } {
   let r: Record<string, unknown>;
   try {
     r = JSON.parse(stdout.trim().split('\n').filter(Boolean).at(-1) ?? '') as Record<string, unknown>;
@@ -83,7 +105,8 @@ export function readResult(stdout: string): { answer?: unknown; failure?: string
   }
   if (r.is_error || (r.subtype && r.subtype !== 'success')) {
     const why = typeof r.result === 'string' && r.result ? r.result : String(r.subtype ?? 'error');
-    return { failure: `the call ended with an error (${why.replace(/\s+/g, ' ').slice(0, 200)})` };
+    const limit = limitOf(why);
+    return { failure: `the call ended with an error (${why.replace(/\s+/g, ' ').slice(0, 200)})`, ...(limit ? { limit } : {}) };
   }
   if (r.structured_output === undefined || r.structured_output === null) return { failure: 'the call gave no structured answer' };
   return { answer: r.structured_output };
@@ -106,7 +129,7 @@ export function claudeDesigner(o: DesignerOptions): Designer {
   return {
     async call(input, pictures) {
       const started = Date.now();
-      const done = (r: { answer?: unknown; failure?: string }): DesignerCall => ({ ...r, seconds: Math.round((Date.now() - started) / 1000) });
+      const done = (r: { answer?: unknown; failure?: string; limit?: { resetsAt?: string } }): DesignerCall => ({ ...r, seconds: Math.round((Date.now() - started) / 1000) });
       const job = join(root, `job-${++n}`);
       try {
         mkdirSync(job);
@@ -129,7 +152,10 @@ export function claudeDesigner(o: DesignerOptions): Designer {
         if (out.late) return done({ failure: `the call took more than ${minutes} minute${minutes === 1 ? '' : 's'} and was stopped` });
         if (out.code === -1) return done({ failure: `the claude command didn’t start (${out.stderr.slice(0, 160)})` });
         const r = readResult(out.stdout);
-        if (r.failure && out.code !== 0 && !out.stdout.trim()) return done({ failure: `the call stopped (exit ${out.code}${out.stderr.trim() ? `: ${out.stderr.trim().replace(/\s+/g, ' ').slice(0, 200)}` : ''})` });
+        if (r.failure && out.code !== 0 && !out.stdout.trim()) {
+          const limit = limitOf(out.stderr);
+          return done({ failure: `the call stopped (exit ${out.code}${out.stderr.trim() ? `: ${out.stderr.trim().replace(/\s+/g, ' ').slice(0, 200)}` : ''})`, ...(limit ? { limit } : {}) });
+        }
         return done(r);
       } catch (e) {
         return done({ failure: `the call couldn’t run (${String((e as Error).message ?? e).split('\n')[0]!.slice(0, 160)})` });

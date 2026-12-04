@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PICTURES_PER_JOB, PICTURE_MAX_BYTES, type DesignSignals, type DeviceResult, type RunnerProgress } from './contract.ts';
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
-import type { Designer, DesignerPicture, SkillBundle } from './claude.ts';
+import type { Designer, DesignerCall, DesignerPicture, SkillBundle } from './claude.ts';
 import { BROWSER_LABEL, DEVICES, READ_ON, contextOptions, deviceLabel, slug, type BrowserName, type Device } from './devices.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -106,8 +106,8 @@ export interface RunnerOutcome {
   results: DeviceResult[];
   pictures: string[];
   notes: string[];
-  /** "Made by Claude", "Made by the rules (backup): …", or "Made by the rules" (no Claude designer). */
-  madeBy: string;
+  /** The job stopped before the devices (the Claude designer): "couldnt-finish" (no design), or "wait" (the plan's usage limit; the engine starts it again after the reset). Otherwise null. */
+  stopped: 'wait' | 'couldnt-finish' | null;
 }
 
 interface Shot { name: string; data: Uint8Array }
@@ -248,24 +248,46 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
       };
     };
 
-    // The Claude designer's part (contract steps 2-4, or step 6 on a fix try). Any problem here leaves the
-    // design the engine holds (the rules design, or the last one it accepted) and the job carries on.
-    const designWithClaude = async (proposal: Any, start: { box: Any; why: string[]; changes: string[]; madeBy: string }) => {
+    // The Claude designer's part (contract steps 2-4, or step 6 on a fix try). Claude only (owner, December 4): a
+    // failed call is asked once more (not after the plan's usage limit). A first design that still fails stops the
+    // job ("Claude couldn't finish"); after the limit, the job waits and the engine starts it again once it resets.
+    // A failed judge call keeps Claude's last design; a failed fix keeps the design as it was. Either way it's checked.
+    type Design = { box: Any; why: string[]; changes: string[] };
+    type Stop = { kind: 'wait' | 'couldnt-finish'; retryAt: string | null };
+    const designWithClaude = async (proposal: Any, start: Design): Promise<{ design: Design; stop?: Stop }> => {
       let design = start;
       let designer: Designer | null = null;
+      let designed = false;
+      const mode = proposal.designer.mode as 'design' | 'fix';
       const say = (r: Any) => {
-        design = { box: r.box, why: r.why, changes: r.changes, madeBy: r.madeBy };
+        if (r.box) design = { box: r.box, why: r.why, changes: r.changes };
         return r;
       };
+      // One call; a failed one is asked once more, unless the plan's usage limit stopped it.
+      const ask = async (input: Record<string, unknown>, pictures: DesignerPicture[], what: string): Promise<DesignerCall> => {
+        const c = await designer!.call(input, pictures);
+        if (!c.failure || c.limit) return c;
+        log(`Claude designer: ${what} didn’t work (${c.seconds} s); asking once more.`);
+        const again = await designer!.call(input, pictures);
+        return { ...again, seconds: c.seconds + again.seconds };
+      };
       // The engine's answer to one call: Claude's answer, or why the call failed (the reason goes to the engine only).
-      const send = (body: Record<string, unknown>, c: { answer?: unknown; failure?: string }) => api('POST', '/designer', { ...body, ...(c.failure !== undefined || c.answer === undefined ? { failure: c.failure ?? 'no answer' } : { answer: c.answer }) });
-      const told = (what: string, c: { failure?: string; seconds: number }, r: Any) =>
-        log(r.used ? `Claude designer: ${what}, ${r.verdict} (${c.seconds} s).` : `Claude designer: ${what} didn’t work (${c.seconds} s); ${r.verdict === 'backup' && proposal.designer.mode === 'design' ? 'the rules design stays' : 'the last good design stays'}${pub ? ' (the reason is on the review page)' : `: ${r.reason}`}.`);
+      const send = (body: Record<string, unknown>, c: { answer?: unknown; failure?: string; limit?: DesignerCall['limit'] }) =>
+        api('POST', '/designer', { ...body, ...(c.failure !== undefined || c.answer === undefined ? { failure: c.failure ?? 'no answer', ...(c.limit ? { limit: c.limit } : {}) } : { answer: c.answer }) });
+      const told = (what: string, c: { seconds: number }, r: Any) => {
+        if (r.used) return log(`Claude designer: ${what}, ${r.verdict} (${c.seconds} s).`);
+        const then = r.stop === 'wait' ? 'the Claude plan’s usage limit, so the job waits for it to reset and the engine starts it again then'
+          : r.stop === 'couldnt-finish' ? 'the job stops: “Claude couldn’t finish”'
+          : mode === 'fix' ? 'the design stays as it was and every device is checked again'
+          : 'its last design stays';
+        log(`Claude designer: ${what} didn’t work (${c.seconds} s); ${then}${pub ? ' (the reason is on the review page)' : `: ${r.reason}`}.`);
+      };
+      const ended = (r: Any): { design: Design; stop?: Stop } => (r.stop ? { design, stop: { kind: r.stop, retryAt: r.retryAt ?? null } } : { design });
       try {
         const skill = (await api('GET', '/skill')) as SkillBundle;
         designer = o.designer!(skill);
         const all = o.devices ?? DEVICES;
-        if (proposal.designer.mode === 'fix') {
+        if (mode === 'fix') {
           // A fix try: the earlier design on the devices that failed (a real iPhone is drawn at its size here).
           const list: { d: Device; note?: string }[] = [];
           for (const f of (proposal.earlier?.devices ?? []) as { device: string; browser: string }[]) {
@@ -274,32 +296,40 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
           }
           progress.set({ stage: 'designer', now: ['Claude: fixing what failed'], done: 0, total: tasks.length }, true);
           const drawn = proposal.earlier?.box ? await previewAll(list, proposal.earlier.box, 'failed') : { pictures: [], results: [] };
-          const c = await designer.call(proposal.designer, drawn.pictures);
-          told('the fix', c, say(await send({ mode: 'fix' }, c)));
-          return design;
+          const c = await ask(proposal.designer, drawn.pictures, 'the fix');
+          const r = say(await send({ mode: 'fix' }, c));
+          told('the fix', c, r);
+          return ended(r);
         }
         // A first try: Claude's design from pictures of the website, then up to 3 rounds of judging it on the main devices.
         progress.set({ stage: 'designer', now: ['Claude: first design'], done: 0, total: tasks.length }, true);
-        const first = await designer.call(proposal.designer, sitePictures);
+        const first = await ask(proposal.designer, sitePictures, 'the first design');
         let r = say(await send({ mode: 'design' }, first));
         told('the first design', first, r);
-        if (!r.used) return design;
+        if (!r.used) return ended(r);
+        designed = true;
         const leads = all.filter((d) => d.lead).map((d) => ({ d }));
         for (let round = 1; round <= JUDGE_ROUNDS && leads.length; round++) {
           progress.set({ stage: 'designer', now: [`Claude: checking its design (round ${round} of ${JUDGE_ROUNDS})`], done: 0, total: tasks.length }, true);
           const drawn = await previewAll(leads, r.box, 'judge');
-          const c = await designer.call({ ...r.judge, round, checks: drawn.results }, drawn.pictures);
-          const next = await send({ mode: 'judge', round }, c);
-          say(next);
+          const c = await ask({ ...r.judge, round, checks: drawn.results }, drawn.pictures, `judging, round ${round}`);
+          const next = say(await send({ mode: 'judge', round }, c));
           told(`judging, round ${round}`, c, next);
           if (!next.used || next.verdict !== 'adjusted') break;
           r = next;
         }
-        return design;
+        return { design };
       } catch (e) {
-        // The public log gets no details (an engine error can quote the design); a run by hand does.
-        notes.push(`The Claude designer stopped${pub ? '' : ` (${String((e as Error).message ?? e).split('\n')[0]!.slice(0, 160)})`}; the design the engine holds is checked.`);
-        return design;
+        // The public log gets no details (an engine error can quote the design); a run by hand does. The engine gets them.
+        const why = String((e as Error).message ?? e).split('\n')[0]!.slice(0, 300);
+        if (mode === 'design' && !designed) {
+          // No design yet: Claude couldn't finish (if the engine can't be told either, the job stops as any failed run).
+          const r = await send({ mode: 'design' }, { failure: `the designer step stopped (${why})` });
+          told('the designer step', { seconds: 0 }, r);
+          return ended(r);
+        }
+        notes.push(`The Claude designer stopped${pub ? '' : ` (${why.slice(0, 160)})`}; ${mode === 'fix' ? 'the design stays as it was and' : 'Claude’s last design'} is checked.`);
+        return { design };
       } finally {
         designer?.close();
       }
@@ -355,10 +385,21 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
       phone: { blocked: phone.blocked, bottomBar: phone.bottomBar, otherChat: phone.otherChat || wide.some((w) => w.otherChat) },
     };
     log(pub ? 'Read the website.' : `Read the website: background ${signals.background ?? '?'}, brand ${signals.brand ?? '?'} (${signals.brandFrom ?? 'not found'}), buttons ${signals.buttonRadius ?? '?'}px, font ${signals.font?.family ?? '?'}${signals.font?.web ? ' (web font)' : ''}.`);
-    const proposal = await api('POST', '/signals', signals);
-    // The design that gets checked: the rules design, or Claude's (the engine keeps whichever it accepted).
-    let design: { box: Any; why: string[]; changes: string[]; madeBy: string } = { box: proposal.box, why: proposal.why, changes: proposal.changes, madeBy: 'Made by the rules' };
-    if (o.designer && proposal.designer) design = await designWithClaude(proposal, design);
+    // With the Claude designer, the engine makes no rules design: Claude makes it (owner, December 4).
+    const proposal = await api('POST', o.designer ? '/signals?designer=claude' : '/signals', signals);
+    // The design that gets checked: the rules design (no Claude designer), or Claude's.
+    let design: Design = { box: proposal.box, why: proposal.why, changes: proposal.changes };
+    if (o.designer && proposal.designer) {
+      const r = await designWithClaude(proposal, design);
+      design = r.design;
+      if (r.stop) {
+        // The engine has stopped this run's key: nothing more is sent, and the run's later stages skip the job.
+        progress.stop();
+        for (const n of notes) log(`Note: ${n}`);
+        log(r.stop.kind === 'wait' ? `Job waits for the Claude plan’s usage limit to reset; the engine starts it again after ${r.stop.retryAt ?? 'that'}.` : 'Job status: failed (Claude couldn’t finish; nothing changed on the website).');
+        return { status: r.stop.kind === 'wait' ? 'queued' : 'failed', website, signals, why: [], changes: [], results: [], pictures: [], notes, stopped: r.stop.kind };
+      }
+    }
     if (pub) log(`New design ready (${design.changes.length} change${design.changes.length === 1 ? '' : 's'}; the details are on the review page).`);
     else {
       log(`New design: ${design.changes.length ? design.changes.join(', ') : 'no changes'}.`);
@@ -504,12 +545,12 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     if (o.saveDir) {
       mkdirSync(o.saveDir, { recursive: true });
       for (const s of shots) writeFileSync(join(o.saveDir, `${s.name}.png`), s.data);
-      writeFileSync(join(o.saveDir, 'results.json'), JSON.stringify({ website, signals, proposal: { why: design.why, changes: design.changes, madeBy: design.madeBy }, results, notes }, null, 2));
+      writeFileSync(join(o.saveDir, 'results.json'), JSON.stringify({ website, signals, proposal: { why: design.why, changes: design.changes }, results, notes }, null, 2));
     }
     for (const n of notes) log(`Note: ${n}`);
     const passed = results.filter((r) => r.pass).length;
     log(`${passed} of ${results.length} device checks passed. ${sent.length} pictures sent. Job status: ${out.status}.`);
-    return { status: out.status, website, signals, why: design.why, changes: design.changes, results, pictures: sent, notes, madeBy: design.madeBy };
+    return { status: out.status, website, signals, why: design.why, changes: design.changes, results, pictures: sent, notes, stopped: null };
   } catch (e) {
     const msg = String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400);
     await api('POST', '/failed', { error: msg }).catch(() => {});

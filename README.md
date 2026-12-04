@@ -14,10 +14,15 @@ For each screen it opens the website with the new design and checks that:
 
 It takes a picture of each screen and sends the pictures and results back for a person to review.
 
-When the owners' Claude plan is connected, Claude designs the box first: it looks at pictures of the
+When the owners' Claude plan is connected, only Claude designs the box: it looks at pictures of the
 website, picks the box's look, then judges pictures of its design on the 5 main screens (up to 3 rounds).
-On a fix try it sees the screens that failed and fixes them. The service checks every answer. Without the
-plan, or if a call fails, the service's fixed rules make the design, and the review page says so.
+On a fix try it sees the screens that failed and fixes them. The service checks every answer.
+- A call that fails is asked once more.
+- If Claude still can't make the design, the job stops before the screens are checked, and the review page
+  says "Claude couldn't finish" with the reason. Nothing changes on the website.
+- If the plan's usage limit stops a call, the job waits and starts again by itself after the limit resets.
+
+Before the plan is connected, the service's fixed rules make the design.
 
 ## Why this repository is public
 
@@ -33,7 +38,7 @@ works for, its data, its settings and every key stay private, somewhere else.
 | A client's website shows in the public logs | The robot hides every form of the website address and the business name. GitHub masks them too. Pictures, colours, fonts and problem details never go in the log; they go to the private review page only. |
 | A run keeps files with client data | It keeps none. No files are saved on GitHub. |
 | A package or action is swapped for a bad one | Actions are pinned to exact versions by their full code fingerprint (commit), all made by GitHub. Packages are pinned to exact versions in `package-lock.json` and come from the npm registry only. Install scripts are turned off. The one exception is the `claude` command (an exact version, from the npm registry), installed only when the owners' plan is connected. |
-| A website's hidden text tells Claude what to do | Claude gets one tool, Read, limited to two folders: the job's pictures and the design instructions. It can't run commands, open web pages or read anything else. The service checks every answer: only the box's look can change, checked like any design. Anything else is refused and the fixed rules' design is used. |
+| A website's hidden text tells Claude what to do | Claude gets one tool, Read, limited to two folders: the job's pictures and the design instructions. It can't run commands, open web pages or read anything else. The service checks every answer: only the box's look can change, checked like any design. Anything else is refused, and the design isn't used. |
 | The owners' Claude plan token leaks | It's a GitHub secret, given only to the step that runs the robot. The job key and GitHub's own keys are removed before Claude starts. What Claude sees and says goes to the private review page, never to the log. |
 | A stranger changes the robot | Only the owners can change `main` or press "Run workflow". Pull requests from strangers never run anything here. |
 | A run reaches more than it needs | Each stage may only read this code and ask GitHub for its ID. Nothing else. |

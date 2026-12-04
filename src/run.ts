@@ -10,7 +10,10 @@
 // The Claude designer (claude.ts) runs when CLAUDE_CODE_OAUTH_TOKEN is set (the owners' plan token, a GitHub
 // secret) or DESIGNER_COMMAND is (a stand-in, for tests). DESIGNER_MODEL and DESIGNER_EFFORT pick the model and
 // effort (GitHub settings, never files); DESIGNER_TOOLS is "Read" unless the skill needs "Read,Skill".
-// Without either, the rules make the design, as before.
+// Without either, the rules make the design, as before. With it, Claude does and the rules don't. When Claude
+// can't finish (or the job waits for the plan's usage limit), the job stops before the devices and the run tells
+// its later stages to skip it (the step output "stopped" on GitHub).
+import { appendFileSync } from 'node:fs';
 import { claudeDesigner } from './claude.ts';
 import { DEVICES } from './devices.ts';
 import { PUBLIC_LOG, fail, summary } from './publiclog.ts';
@@ -39,6 +42,13 @@ async function main() {
       })
     : undefined;
   const out = await runDesignJob({ engine, job, key, pw, devices, runUrl, done: process.env.DESIGN_DONE !== 'false', saveDir, designer });
+  if (out.stopped && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'stopped=true\n');
+  if (out.stopped) {
+    summary(['## Chat box check', '', out.stopped === 'wait'
+      ? 'The Claude plan’s usage limit was reached. The job waits for it to reset; the engine starts it again then.'
+      : 'Claude couldn’t finish the design, so the job stopped before the devices. Nothing changed on the website. The reason is on the private review page.']);
+    return;
+  }
 
   // The run's summary page on GitHub. Public: devices and results only; the website, the design and the
   // problems' details are on the private review page.

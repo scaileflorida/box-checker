@@ -17,7 +17,11 @@
 #                    With the owners' Claude plan token (secret CLAUDE_CODE_OAUTH_TOKEN), Claude designs the box
 #                    first (src/claude.ts): the claude command with the Read tool only, inside two folders, at most
 #                    10 minutes a call. Model and effort: the repository variables DESIGNER_MODEL and DESIGNER_EFFORT.
-#                    Without the token, or if a call fails, the engine's fixed rules make the design.
+#                    With the token, only Claude designs: a failed call is asked once more. If Claude still can't
+#                    make the first design, the job stops before the devices ("Claude couldn't finish", nothing
+#                    changes on the website). If the plan's usage limit stops it, the job waits and the engine
+#                    starts it again after the reset. Either way the later stages skip the job (output "stopped").
+#                    Without the token, the engine's fixed rules make the design.
 #   iphone (Mac):    the same checks in real iPhone Safari (Apple's iOS Simulator).
 #   finish:          if the Mac stage didn't report, the job still goes to review, with approval blocked.
 name: Check the chat box
@@ -52,8 +56,10 @@ concurrency:
 jobs:
   devices:
     runs-on: ubuntu-latest
-    # Up to 4 Claude calls of at most 10 minutes each, plus the browsers and the devices.
-    timeout-minutes: 75
+    # Up to 4 Claude calls (8 if each is asked once more) of at most 10 minutes each, plus the browsers and the devices.
+    timeout-minutes: 120
+    outputs:
+      stopped: ${{ steps.run.outputs.stopped }}
     permissions:
       contents: read
       id-token: write
@@ -78,8 +84,8 @@ jobs:
       - name: Browsers (Chromium, WebKit, Firefox)
         timeout-minutes: 15
         run: npx playwright install --with-deps chromium webkit firefox
-      # Only when the owners' plan token is set. If this fails, the robot says so on the review page and the rules
-      # make the design.
+      # Only when the owners' plan token is set. If this fails, Claude's calls fail too: the job stops with
+      # "Claude couldn't finish" and the reason on the review page (the rules never stand in once the plan is set).
       - name: The Claude designer's command (only with the owners' plan token)
         continue-on-error: true
         timeout-minutes: 5
@@ -90,6 +96,7 @@ jobs:
           npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
           claude --version
       - name: The website, then every device
+        id: run
         env:
           DESIGN_JOB: ${{ inputs.job }}
           DESIGN_DEVICES: ${{ inputs.devices }}
@@ -111,7 +118,8 @@ jobs:
 
   iphone:
     needs: devices
-    if: inputs.iphones != 'skip'
+    # Not when the job stopped before the devices (Claude couldn't finish, or it waits for the plan's limit).
+    if: inputs.iphones != 'skip' && needs.devices.outputs.stopped != 'true'
     runs-on: macos-latest
     timeout-minutes: 25
     permissions:
@@ -140,7 +148,7 @@ jobs:
   # engine says so, and this does nothing.
   finish:
     needs: [devices, iphone]
-    if: always() && inputs.iphones != 'skip' && needs.devices.result == 'success' && needs.iphone.result != 'success'
+    if: always() && inputs.iphones != 'skip' && needs.devices.result == 'success' && needs.devices.outputs.stopped != 'true' && needs.iphone.result != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
