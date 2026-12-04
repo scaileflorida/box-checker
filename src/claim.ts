@@ -28,7 +28,7 @@ export async function claimKey(engine: string, job: string, o: { env?: NodeJS.Pr
   if (env.GITHUB_ACTIONS === 'true') console.log(`::add-mask::${id}`);
   const res = await f(`${audience}/v1/design-jobs/${encodeURIComponent(job)}/claim`, { method: 'POST', headers: { Authorization: `Bearer ${id}`, Accept: 'application/json' } });
   const body = (await res.json().catch(() => ({}))) as { key?: string; errors?: string[] };
-  if (!res.ok || !body.key) throw new ClaimRefused(`The engine answered ${res.status} to the claim${body.errors?.length ? `: ${body.errors.join(' ')}` : ''}.`, res.status);
+  if (!res.ok || !body.key) throw new ClaimRefused(`The engine answered ${res.status} to the claim${body.errors?.length ? `: ${body.errors.join(' ').replace(/\.+$/, '')}` : ''}.`, res.status);
   return body.key;
 }
 
