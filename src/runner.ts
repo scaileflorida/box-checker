@@ -35,6 +35,8 @@ const FAKE = `https://${FAKE_HOST}`;
 const KEY = 'pk_design_check';
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const BOX_SHOWS = `(() => { const h = document.querySelector('[data-front-desk-chat]'); return !!(h && h.shadowRoot && h.shadowRoot.querySelector('button.bubble')); })()`;
+/** True when none of the page's animations is still running (endless ones, like a spinner, don't count). */
+const CALM = `(() => !document.getAnimations || document.getAnimations().every((a) => { if (a.playState !== 'running') return true; const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null; return !!t && t.iterations === Infinity; }))()`;
 const OPEN_BUBBLE = `(() => { const h = document.querySelector('[data-front-desk-chat]'); const b = h && h.shadowRoot && h.shadowRoot.querySelector('button.bubble'); if (b) b.click(); return !!b; })()`;
 const INJECT = `(function () {
   if (window.top !== window) return;
@@ -129,7 +131,8 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     // A page of the website as one device, with the chat box already on it left out, and (with `box`) the
     // box being checked put on it, talking to the pretend engine.
     const openPage = async (b: Any, name: BrowserName, device: Parameters<typeof contextOptions>[1], box: Any | null) => {
-      const ctx = await b.newContext({ ...contextOptions(o.pw, device, name), bypassCSP: true, serviceWorkers: 'block' });
+      // "Reduce motion": websites that honour it skip their intro animations, so pictures aren't caught mid-way (blurred).
+      const ctx = await b.newContext({ ...contextOptions(o.pw, device, name), bypassCSP: true, serviceWorkers: 'block', reducedMotion: 'reduce' });
       await ctx.route((url: URL) => url.hostname === FAKE_HOST || /\/widget\.js$/.test(url.pathname) || url.href.startsWith(`${base}/v1/chat/`), async (route: Any) => {
         const url = new URL(route.request().url());
         if (url.hostname === FAKE_HOST) {
@@ -158,8 +161,10 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
       return { ctx, page, errors };
     };
     const shot = async (page: Any): Promise<Uint8Array> => new Uint8Array(await page.screenshot({ type: 'png', scale: 'css', animations: 'disabled', caret: 'hide', timeout: 20_000 }));
+    // Calm before a picture: fonts loaded, and the page's own animations finished (at most 3 seconds; endless ones don't count).
     const settle = async (page: Any) => {
       await page.evaluate('document.fonts ? document.fonts.ready.then(() => true) : true').catch(() => {});
+      await page.waitForFunction(CALM, undefined, { timeout: 3_000, polling: 200 }).catch(() => {});
       await page.waitForTimeout(500);
     };
 
@@ -238,7 +243,8 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
               mine.push({ name: `${pic}-after-closed`, data: await shot(page) });
               await page.addScriptTag({ content: AXE_JS }).catch(() => {});
               add((await page.evaluate(`(${CHECK_JS})(${JSON.stringify({ phase: 'open', touch: !!opts.hasTouch })})`)) as Check[]);
-              if (lead) mine.push({ name: `${pic}-after-open`, data: await shot(page) });
+              await settle(page);
+              mine.push({ name: `${pic}-after-open`, data: await shot(page) });
               add((await page.evaluate(`(${CHECK_JS})({ "phase": "close" })`)) as Check[]);
               add([{ name: 'no errors from the chat box', pass: errors.length === 0, detail: errors.join(' | ') || 'none' }]);
             }
@@ -309,6 +315,18 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
 
     // 5. Pictures, then every device's checks.
     progress.set({ stage: 'pictures', now: [], done: tasks.length, total: tasks.length }, true);
+    // "The design at a glance": a computer and a phone side by side, chat open, as one picture.
+    try {
+      const card = await glanceCard(((await launched.get('chromium')) as Any) ?? chromium, o.devices ?? DEVICES, results, shots);
+      if (card) shots.unshift({ name: 'glance', data: card });
+      else notes.push('No “at a glance” picture: the main computer or phone has no open-chat picture.');
+    } catch (e) {
+      notes.push(`No “at a glance” picture (${String((e as Error).message ?? e).split('\n')[0]!.slice(0, 120)}).`);
+    }
+    // The most useful pictures go first, in case there are more than the engine keeps: the card, then "now and new"
+    // on the main devices, then each device's chat closed, then open.
+    const rank = (n: string) => (n === 'glance' ? 0 : /-before-/.test(n) || shots.some((x) => x.name === n.replace(/-after-/, '-before-')) ? 1 : /-after-closed$/.test(n) ? 2 : 3);
+    shots.sort((a, b) => rank(a.name) - rank(b.name));
     const sent: string[] = [];
     for (const s of shots) {
       if (sent.length >= PICTURES_PER_JOB) { notes.push(`More than ${PICTURES_PER_JOB} pictures: the rest were not sent.`); break; }
@@ -338,6 +356,49 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     for (const p of [...launched.values(), ...retired]) await p.then((b) => b?.close()).catch(() => {});
   }
 }
+
+/**
+ * "The design at a glance": the main computer's and the main phone's pictures with the chat open, side by side
+ * on one card (PNG). Null when either picture is missing.
+ */
+export async function glanceCard(chromium: Any, devices: Device[], results: DeviceResult[], shots: Shot[]): Promise<Uint8Array | null> {
+  const pick = (groups: string[]) => {
+    for (const g of groups) {
+      for (const d of devices.filter((x) => x.lead && x.group === g)) {
+        const r = results.find((x) => x.device === deviceLabel(d) && x.picture);
+        const s = r && shots.find((x) => x.name === `${r.picture}-after-open`);
+        if (r && s) return { r, s, name: d.name };
+      }
+    }
+    return null;
+  };
+  const computer = pick(['Laptop']);
+  const phone = pick(['iPhone', 'Android']);
+  if (!computer || !phone) return null;
+  const H = 640; // both pictures this tall on the card
+  const w = (r: DeviceResult) => Math.round((r.width / r.height) * H);
+  const src = (s: Shot) => `data:image/png;base64,${Buffer.from(s.data).toString('base64')}`;
+  const fig = (x: NonNullable<typeof computer>, kind: string) =>
+    `<figure><img src="${src(x.s)}" width="${w(x.r)}" height="${H}" alt=""><figcaption>${kind} · ${esc(x.name)} · ${x.r.width}×${x.r.height}</figcaption></figure>`;
+  const html = `<!doctype html><meta charset="utf-8"><style>
+    body{margin:0;background:#eef0f3;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1f2329}
+    main{display:inline-flex;gap:32px;align-items:flex-end;padding:28px 32px 24px}
+    figure{margin:0} img{display:block;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.18),0 8px 24px rgba(0,0,0,.12);background:#fff}
+    figcaption{margin-top:10px;color:#4b5260}
+    h1{font-size:17px;font-weight:600;margin:0 0 -8px;padding:24px 32px 0}
+  </style><h1>The new design at a glance (chat open)</h1><main>${fig(computer, 'Computer')}${fig(phone, 'Phone')}</main>`;
+  const ctx = await chromium.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
+  try {
+    const page = await ctx.newPage();
+    await page.setContent(html, { waitUntil: 'load' });
+    const box = await page.evaluate(`(() => { const m = document.querySelector('main'); return { w: m.offsetWidth, h: m.offsetTop + m.offsetHeight }; })()`) as { w: number; h: number };
+    await page.setViewportSize({ width: Math.ceil(box.w), height: Math.ceil(box.h) });
+    return new Uint8Array(await page.screenshot({ type: 'png', timeout: 20_000 }));
+  } finally {
+    await ctx.close();
+  }
+}
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** Playwright, wherever it is: this project, NODE_PATH, or the machine's global copy. */
 /**

@@ -3,7 +3,7 @@
 // (it checks everything the robot sends); a test in the engine's repository fails if the two ever differ.
 
 /** At most this many pictures per job, each at most this big (PNG). */
-export const PICTURES_PER_JOB = 80;
+export const PICTURES_PER_JOB = 120;
 export const PICTURE_MAX_BYTES = 3 * 1024 * 1024;
 
 export const DEVICE_GROUPS = ['iPhone', 'Android', 'Foldable', 'Tablet', 'Laptop'] as const;
