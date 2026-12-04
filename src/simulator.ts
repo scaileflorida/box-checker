@@ -1,7 +1,7 @@
 // Apple's iOS Simulator on a Mac (Xcode): which iPhones to use, and one iPhone as a Phone for the real-iPhone
 // stage (safari-stage.ts): start it, open a page in Safari, take a picture of its screen, switch it off.
 // Used by iphone.ts (a real design job) and the engine's own self-test.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Phone } from './safari-stage.ts';
@@ -21,6 +21,16 @@ const run = (cmd: string, args: string[]) => {
   }
 };
 const simctl = (...args: string[]) => run('xcrun', ['simctl', ...args]);
+// The same, without freezing the robot: while an iPhone starts up (minutes on GitHub's Mac), it keeps
+// sending its news to the engine and its own web address keeps answering.
+const runLater = (cmd: string, args: string[], timeout = 300_000) =>
+  new Promise<string>((ok, no) => {
+    execFile(cmd, args, { encoding: 'utf8', timeout }, (err, out, errOut) => {
+      if (!err) return ok(out);
+      no(new Error(`${cmd === 'xcrun' ? `simctl ${args[1]}` : cmd}: ${(errOut || err.message || String(err)).trim().split('\n').slice(-3).join(' / ')}`));
+    });
+  });
+const simctlLater = (...args: string[]) => runLater('xcrun', ['simctl', ...args]);
 const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 export function pickIphones(): { ios: string; sims: Sim[] } {
@@ -45,11 +55,11 @@ export function pickIphones(): { ios: string; sims: Sim[] } {
 // first-run tips (Apple's TipKit switch, as a setting and as Safari's start option), and a few seconds for
 // one-off notices to pass. Only looks: if any of it fails, the checks still run.
 async function tidy(udid: string) {
-  const quiet = (...args: string[]) => { try { simctl(...args); } catch (e) { console.log(`(cosmetic step skipped: ${(e as Error).message})`); } };
-  quiet('status_bar', udid, 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
+  const quiet = (...args: string[]) => simctlLater(...args).catch((e) => console.log(`(cosmetic step skipped: ${(e as Error).message})`));
+  await quiet('status_bar', udid, 'override', '--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3',
     '--cellularMode', 'notSupported', '--batteryState', 'charged', '--batteryLevel', '100');
-  quiet('spawn', udid, 'defaults', 'write', 'com.apple.mobilesafari', 'com.apple.TipKit.HideAllTips', '-bool', 'YES');
-  quiet('launch', udid, 'com.apple.mobilesafari', '-com.apple.TipKit.HideAllTips', '1');
+  await quiet('spawn', udid, 'defaults', 'write', 'com.apple.mobilesafari', 'com.apple.TipKit.HideAllTips', '-bool', 'YES');
+  await quiet('launch', udid, 'com.apple.mobilesafari', '-com.apple.TipKit.HideAllTips', '1');
   await sleep(8_000);
 }
 
@@ -61,13 +71,16 @@ export function phoneFor(sim: Sim, ios: string, dir: string): Phone {
     browser: `iPhone Safari (iOS ${ios})`,
     async open(url) {
       if (!booted) {
-        simctl('bootstatus', sim.udid, '-b');
+        // Starts the iPhone and waits until it's ready (about 5 minutes on GitHub's Mac on December 4).
+        const t0 = Date.now();
+        await runLater('xcrun', ['simctl', 'bootstatus', sim.udid, '-b'], 600_000);
         booted = true;
         await tidy(sim.udid);
+        console.log(`(${sim.name} started in ${Math.round((Date.now() - t0) / 1000)} s)`);
       }
       // Right after a first boot, Safari can refuse to open a page for a few seconds: try again.
       for (let attempt = 1; ; attempt++) {
-        try { simctl('openurl', sim.udid, url); return; } catch (e) {
+        try { await simctlLater('openurl', sim.udid, url); return; } catch (e) {
           if (attempt >= 8) throw e;
           console.log(`(Safari not ready yet, try ${attempt}: ${(e as Error).message})`);
           await sleep(5_000);
@@ -77,9 +90,9 @@ export function phoneFor(sim: Sim, ios: string, dir: string): Phone {
     async shot() {
       const file = join(dir, `${sim.udid}-${++n}.png`);
       try {
-        simctl('io', sim.udid, 'screenshot', file);
+        await simctlLater('io', sim.udid, 'screenshot', file);
         // A full-size iPhone picture can be over the engine's 3 MB; 1400 pixels tall is plenty for the review page.
-        try { run('sips', ['-Z', '1400', file]); } catch { /* keep the full size */ }
+        await runLater('sips', ['-Z', '1400', file]).catch(() => { /* keep the full size */ });
         return new Uint8Array(readFileSync(file));
       } catch (e) {
         console.log(`(no picture: ${(e as Error).message})`);
@@ -87,7 +100,7 @@ export function phoneFor(sim: Sim, ios: string, dir: string): Phone {
       }
     },
     async close() {
-      if (booted) try { simctl('shutdown', sim.udid); } catch { /* already off */ }
+      if (booted) await simctlLater('shutdown', sim.udid).catch(() => { /* already off */ });
     },
   };
 }

@@ -213,12 +213,16 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
       const seen = new Set<string>();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
+        let stop: (e: Error) => void = () => {};
         const reported = new Promise<Report>((done, fail) => {
-          timer = setTimeout(() => fail(new Error(`Safari did not report back within ${Math.round((o.timeoutMs ?? 240_000) / 60_000)} minutes`)), o.timeoutMs ?? 240_000);
+          stop = fail;
           current = { phone, shots, done: (r) => { clearTimeout(timer); done(r); }, seen };
         });
         reported.catch(() => {});
+        // The clock starts once Safari has the address: starting the iPhone can take minutes on its own
+        // (December 4: about 5 minutes, which used up the whole wait before Safari even began).
         await phone.open(`${local}/`);
+        timer = setTimeout(() => stop(new Error(`Safari did not report back within ${Math.round((o.timeoutMs ?? 240_000) / 60_000)} minutes of opening the page`)), o.timeoutMs ?? 240_000);
         const r = await reported;
         const one = result(r.checks ?? [], r.width, r.height);
         results.push(one);
