@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { PICTURE_MAX_BYTES, type DeviceResult } from './contract.ts';
 import { slug } from './devices.ts';
-import { progressReporter } from './runner.ts';
+import { hideCss, hideList, progressReporter } from './runner.ts';
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -60,9 +60,10 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').repl
  * The website's page, ready to serve from this computer: the chat box already on it and its CSP lines taken
  * out, a <base> line so everything else still comes from the website, and the new box (and the check) added.
  * `local` is this computer's address ("http://127.0.0.1:1234"): with the <base> line, a short address would
- * point at the website. `isOurBox(src)` says whether a script is a copy of this chat box.
+ * point at the website. `isOurBox(src)` says whether a script is a copy of this chat box. `hide`: the website's own
+ * chat that the box replaces (request 12), hidden with a style at the top of the page.
  */
-export async function preparePage(html: string, pageUrl: string, local: string, isOurBox: (src: string) => Promise<boolean>): Promise<string> {
+export async function preparePage(html: string, pageUrl: string, local: string, isOurBox: (src: string) => Promise<boolean>, hide: string[] = []): Promise<string> {
   let out = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy[^>]*>/gi, '');
   const scripts = [...out.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>\s*<\/script>/gi)];
   for (const m of scripts) {
@@ -70,7 +71,8 @@ export async function preparePage(html: string, pageUrl: string, local: string, 
     try { src = new URL(m[1]!, pageUrl).href; } catch { continue; }
     if (/\/widget\.js(\?|#|$)/.test(src) && (await isOurBox(src).catch(() => false))) out = out.replace(m[0], '<!-- chat box left out during the design check -->');
   }
-  const base = `<base href="${esc(pageUrl)}">`;
+  const sels = hideList(hide);
+  const base = `<base href="${esc(pageUrl)}">` + (sels.length ? `<style data-design-hide>\n${hideCss(sels)}\n</style>` : '');
   out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (h) => h + base) : base + out;
   const ours = `<script src="${local}/__check.js"></script><script src="${local}/widget.js" data-key="${KEY}" async></script>`;
   const end = out.toLowerCase().lastIndexOf('</body>');
@@ -182,7 +184,7 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
     if (!res.ok) throw new Error(`the website answered ${res.status}`);
     const finalUrl = res.url || view.website;
     hide({ website: [finalUrl] });
-    page = await preparePage(await res.text(), finalUrl, local, async (src) => (await (await f(src, { headers: { 'User-Agent': IPHONE_UA } })).text()).includes('data-front-desk-chat'));
+    page = await preparePage(await res.text(), finalUrl, local, async (src) => (await (await f(src, { headers: { 'User-Agent': IPHONE_UA } })).text()).includes('data-front-desk-chat'), view.hide);
   } catch (e) {
     pageProblem = `This computer couldn’t open the website’s page (${String((e as Error).message ?? e).slice(0, 200)}).`;
   }

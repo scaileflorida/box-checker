@@ -69,6 +69,36 @@ const INJECT = `(function () {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
 })();`;
 
+/**
+ * The website's own chat that the box replaces (request 12): its CSS selectors, checked again here (the engine
+ * checks them when they're saved): no braces, semicolons, "<", "@", backslashes or comments, quotes in pairs, at
+ * most 10. Anything else is left out, so a selector can't add other rules or close a style tag.
+ */
+export function hideList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((x): x is string => typeof x === 'string')
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0 && x.length <= 200 && !/[{};<@\\\n\r]|\/\*/.test(x) && x.split('"').length % 2 === 1 && x.split("'").length % 2 === 1)
+    .slice(0, 10);
+}
+/** The style that hides them: one rule per selector, each on its own line (a broken one drops only itself). */
+export const hideCss = (sels: string[]) => sels.map((x) => `${x} { display: none !important; }`).join('\n');
+/** Put on every page before the website's own scripts run: the style, as soon as the page has a root element. */
+export const hideScript = (sels: string[]) => `(function () {
+  var s = ${JSON.stringify(sels)}, css = '';
+  for (var i = 0; i < s.length; i++) { try { document.querySelector(s[i]); css += s[i] + ' { display: none !important; }\\n'; } catch (e) {} }
+  if (!css) return;
+  var add = function () {
+    if (document.querySelector('style[data-design-hide]')) return;
+    var st = document.createElement('style'); st.setAttribute('data-design-hide', ''); st.textContent = css;
+    (document.head || document.documentElement).appendChild(st);
+  };
+  if (document.documentElement) add();
+  else new MutationObserver(function (m, o) { if (document.documentElement) { o.disconnect(); add(); } }).observe(document, { childList: true });
+  document.addEventListener('DOMContentLoaded', add);
+})();`;
+
 export interface RunnerOptions {
   /** The engine's address, e.g. https://engine.example. */
   engine: string;
@@ -131,9 +161,12 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
 
   const view = await api('GET', '');
   const website: string = view.website;
+  // The website's own chat, hidden in every reading, picture and check (the selectors are never logged).
+  const hidden = hideList(view.hide);
   const progress = progressReporter((p) => api('POST', '/progress', p));
   hide({ website: [website], business: [view.business] });
   log(pub ? 'Design job started (the website is hidden in this public log).' : `Design job for ${view.business}: ${website}`);
+  if (hidden.length) log('The website’s own chat is hidden in every reading and picture (the chat box replaces it).');
   const notes: string[] = [];
   const launched = new Map<BrowserName, Promise<Any | null>>();
   const browser = (name: BrowserName) => {
@@ -178,6 +211,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
           return route.continue().catch(() => {});
         }
       });
+      if (hidden.length) await ctx.addInitScript({ content: hideScript(hidden) });
       if (box) await ctx.addInitScript({ content: INJECT });
       const page = await ctx.newPage();
       const errors: string[] = [];
