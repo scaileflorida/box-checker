@@ -33,14 +33,97 @@
     return s.visibility !== 'hidden' && s.display !== 'none' && parseFloat(s.opacity) > 0.05;
   }
   function words(n) { return ((n.innerText || n.value || n.getAttribute('aria-label') || n.getAttribute('title') || '') + '').trim().replace(/\s+/g, ' ').slice(0, 40); }
-  // The solid colour behind an element: its own background, else its parents'. null when a picture or gradient is behind it.
-  function behind(n) {
+  /** A CSS list split at its top-level commas: "a(1, 2), b" gives ["a(1, 2)", "b"]. */
+  function splitTop(str) {
+    var out = [], depth = 0, from = 0;
+    for (var i = 0; i < str.length; i++) {
+      var ch = str[i];
+      if (ch === '(') depth++; else if (ch === ')') depth--; else if (ch === ',' && depth === 0) { out.push(str.slice(from, i).trim()); from = i + 1; }
+    }
+    out.push(str.slice(from).trim());
+    return out;
+  }
+  /** A plain linear-gradient background as { angle (degrees, or null for a corner), stops: [{ c, at (0–1 or null) }] }.
+   * null for pictures, stripes, other gradient shapes, several layers, or see-through colours. */
+  function linearOf(img, el) {
+    if (!img || !/^linear-gradient\(/.test(img) || img.indexOf('url(') >= 0) return null;
+    var inner = img.slice(16), depth = 1, end = -1;
+    for (var i = 0; i < inner.length; i++) { if (inner[i] === '(') depth++; else if (inner[i] === ')' && !--depth) { end = i; break; } }
+    if (end < 0 || inner.slice(end + 1).trim()) return null; // another layer after the first
+    var parts = splitTop(inner.slice(0, end)), angle = 180, first = parts[0];
+    if (/^-?[\d.]+(deg|turn|rad|grad)$/.test(first)) {
+      var v = parseFloat(first), u = first.replace(/^-?[\d.]+/, '');
+      angle = u === 'turn' ? v * 360 : u === 'rad' ? (v * 180) / Math.PI : u === 'grad' ? v * 0.9 : v;
+      parts.shift();
+    } else if (/^to /.test(first)) {
+      angle = { 'to top': 0, 'to right': 90, 'to bottom': 180, 'to left': 270 }[first];
+      if (angle === undefined) angle = null; // a corner: the average colour is close enough
+      parts.shift();
+    }
+    var r = el.getBoundingClientRect(), stops = [];
+    var len = angle === null ? 0 : Math.abs(r.width * Math.sin((angle * Math.PI) / 180)) + Math.abs(r.height * Math.cos((angle * Math.PI) / 180));
+    for (var pi = 0; pi < parts.length; pi++) {
+      var m = /^(.*?\))\s*(-?[\d.]+(?:%|px))?(?:\s+(-?[\d.]+(?:%|px)))?$/.exec(parts[pi]) || /^(#[0-9a-f]{3,8}|[a-z]+)\s*(-?[\d.]+(?:%|px))?(?:\s+(-?[\d.]+(?:%|px)))?$/i.exec(parts[pi]);
+      if (!m) return null;
+      var c = rgba(m[1]);
+      if (!c || c[3] <= 0.6) return null; // see-through: whatever is behind shows too
+      [m[2], m[3]].forEach(function (pos, k) {
+        if (k === 1 && pos === undefined) return;
+        var at = pos === undefined ? null : pos.slice(-1) === '%' ? parseFloat(pos) / 100 : len ? parseFloat(pos) / len : null;
+        stops.push({ c: c, at: at });
+      });
+    }
+    if (stops.length < 2) return null;
+    // Stops without a place: the first at 0, the last at 1, the rest spread evenly between their neighbours (as CSS does).
+    if (stops[0].at === null) stops[0].at = 0;
+    if (stops[stops.length - 1].at === null) stops[stops.length - 1].at = 1;
+    for (var si2 = 1; si2 < stops.length; si2++) {
+      if (stops[si2].at !== null) { stops[si2].at = Math.max(stops[si2].at, stops[si2 - 1].at); continue; }
+      var j = si2; while (stops[j].at === null) j++;
+      for (var k2 = si2; k2 < j; k2++) stops[k2].at = stops[si2 - 1].at + ((stops[j].at - stops[si2 - 1].at) * (k2 - si2 + 1)) / (j - si2 + 1);
+    }
+    return { angle: angle, stops: stops, r: r };
+  }
+  /** The colour of a linear gradient at a point on screen (x, y); without a point, or for a corner, its average colour. */
+  function gradientAt(g, x, y, fixedToScreen) {
+    var stops = g.stops;
+    if (g.angle === null || x === undefined) {
+      var sum = [0, 0, 0];
+      stops.forEach(function (st) { for (var q = 0; q < 3; q++) sum[q] += st.c[q] / stops.length; });
+      return [sum[0], sum[1], sum[2], 1];
+    }
+    var r = fixedToScreen ? { left: 0, top: 0, width: W, height: H } : g.r, a = (g.angle * Math.PI) / 180;
+    var len = Math.abs(r.width * Math.sin(a)) + Math.abs(r.height * Math.cos(a)) || 1;
+    var t = ((x - r.left - r.width / 2) * Math.sin(a) - (y - r.top - r.height / 2) * Math.cos(a)) / len + 0.5;
+    if (t <= stops[0].at) return stops[0].c;
+    for (var i = 1; i < stops.length; i++) {
+      if (t > stops[i].at) continue;
+      var f = (t - stops[i - 1].at) / (stops[i].at - stops[i - 1].at || 1), p = stops[i - 1].c, q2 = stops[i].c;
+      return [p[0] + (q2[0] - p[0]) * f, p[1] + (q2[1] - p[1]) * f, p[2] + (q2[2] - p[2]) * f, 1];
+    }
+    return stops[stops.length - 1].c;
+  }
+  function textClip(s) { return s.backgroundClip === 'text' || s.webkitBackgroundClip === 'text'; }
+  // The solid colour behind an element: its own background, else its parents'. A plain gradient across most of the
+  // screen's width (a page or a band painted in a gradient) counts with its colour at the point (x, y), or its average
+  // without one. null when a picture or a smaller gradient is behind it. Gradient text (clipped to the letters) isn't a background.
+  function behind(n, x, y) {
     for (; n && n.nodeType === 1; n = n.parentElement) {
       var s = getComputedStyle(n), c = rgba(s.backgroundColor);
+      if (textClip(s)) continue;
       if (c && c[3] > 0.6) return c;
-      if (s.backgroundImage && s.backgroundImage !== 'none') return null;
+      if (s.backgroundImage && s.backgroundImage !== 'none') {
+        var g = linearOf(s.backgroundImage, n);
+        if (!g || g.r.width < 0.6 * W) return null;
+        return gradientAt(g, x, y, s.backgroundAttachment === 'fixed');
+      }
     }
     return [255, 255, 255, 1];
+  }
+  // Tabs, toggles and menus that open: they show which one is picked, not the website's action colour (request 11).
+  function toggle(n) {
+    return n.hasAttribute('aria-pressed') || n.hasAttribute('aria-selected') || n.hasAttribute('aria-expanded') ||
+      /^(tab|switch|option|menuitemradio|menuitemcheckbox)$/.test(n.getAttribute('role') || '') || !!n.closest('[role=tablist]');
   }
 
   // Things on the page that aren't the website's own look: another chat, a cookie notice, an accessibility button,
@@ -93,8 +176,9 @@
   }
   var fixedTop = null;
 
-  // 1. The page's background: the most common solid colour behind the content, top of the page and two screens down.
-  var bgCount = {}, bgRgb = {};
+  // 1. The page's background: the most common colour behind the content, top of the page and two screens down.
+  // Close shades count together (a page painted in a gradient gives many), and give their average.
+  var bgSeen = [];
   var maxScroll = Math.max(0, document.documentElement.scrollHeight - H);
   var stops = [0, Math.min(H, maxScroll), Math.min(2 * H, maxScroll)].filter(function (v, i, a) { return a.indexOf(v) === i; });
   for (var si = 0; si < stops.length; si++) {
@@ -102,11 +186,10 @@
     await wait(150);
     if (si === 1) fixedTop = topBar(); // one screen down: what's still at the top stays on screen
     for (var gx = 1; gx <= 5; gx++) for (var gy = 1; gy <= 4; gy++) {
-      var at = document.elementFromPoint(W * (0.05 + 0.9 * gx / 6), H * (0.15 + 0.8 * gy / 5));
+      var px0 = W * (0.05 + 0.9 * gx / 6), py0 = H * (0.15 + 0.8 * gy / 5), at = document.elementFromPoint(px0, py0);
       if (!at || ours(at)) continue;
-      var bc = behind(at);
-      if (!bc) continue;
-      var k = hex(bc); bgCount[k] = (bgCount[k] || 0) + 1; bgRgb[k] = bc;
+      var bc = behind(at, px0, py0);
+      if (bc) bgSeen.push(bc);
     }
   }
   window.scrollTo(0, 0);
@@ -114,8 +197,20 @@
   var topBottom = topBar();
   if (fixedTop === null) fixedTop = topBottom; // a page too short to scroll: what's at the top is always on screen
   var bodyBg = behind(document.body);
-  var bgKey = Object.keys(bgCount).sort(function (a, b) { return bgCount[b] - bgCount[a]; })[0] || (bodyBg && hex(bodyBg));
-  var bg = bgKey ? (bgRgb[bgKey] || bodyBg) : null;
+  var groups = [];
+  bgSeen.forEach(function (c) {
+    var grp = groups.filter(function (gr) { return dist(gr.seed, c) < 24; })[0];
+    if (!grp) groups.push(grp = { seed: c, all: [] });
+    grp.all.push(c);
+  });
+  var bgTop = groups.sort(function (a, b) { return b.all.length - a.all.length; })[0], bg = bodyBg;
+  if (bgTop) {
+    // One exact colour for most of the group (a plain page): that colour. Many shades (a gradient): their average.
+    var exact = {};
+    bgTop.all.forEach(function (c) { var k = hex(c); exact[k] = (exact[k] || { n: 0, c: c }); exact[k].n++; });
+    var most = Object.keys(exact).map(function (k) { return exact[k]; }).sort(function (a, b) { return b.n - a.n; })[0];
+    bg = most.n * 2 >= bgTop.all.length ? most.c : [0, 1, 2].map(function (q) { return bgTop.all.reduce(function (t, c) { return t + c[q]; }, 0) / bgTop.all.length; }).concat(1);
+  }
 
   // 2. The main text colour: what the paragraphs use, by how much text there is.
   var textW = {}, textRgb = {};
@@ -152,12 +247,16 @@
     var n = clickables[ci]; if (ours(n)) continue;
     var r = n.getBoundingClientRect(); if (!shown(n, r)) continue;
     if (widget(n)) continue; // another chat, a cookie notice, an accessibility or "back to top" button
+    if (toggle(n)) continue; // a tab, a toggle or a menu that opens
     var s = getComputedStyle(n), label = words(n), cta = CTA.test(label);
-    var own = rgba(s.backgroundColor), grad = own && own[3] > 0.6 ? null : gradientEnds(s.backgroundImage);
-    var size = Math.min(r.width * r.height, 40000) * (cta ? 3 : 1);
+    var own = rgba(s.backgroundColor), grad = own && own[3] > 0.6 || textClip(s) ? null : gradientEnds(s.backgroundImage);
+    // Long words (a title and a sentence) or a tall box make a card, not a button: it counts for little, and never as
+    // a "Book now". Greys, white and black that aren't actions (lists of places, labels) count for less than colours.
+    var card = ((n.innerText || n.value || '') + '').trim().replace(/\s+/g, ' ').length > 40 || r.height > 110;
+    var size = Math.min(r.width * r.height, 40000) * (card ? 0.15 : cta ? 3 : 1), grey = cta && !card ? 0.4 : 0.2;
     if (own && own[3] > 0.6 && countable(own)) {
-      // A filled button. Greys and black count for less than colours.
-      var w = size * (sat(own) >= 40 ? 1 : 0.4);
+      // A filled button.
+      var w = size * (sat(own) >= 40 ? 1 : grey);
       add(own, w, label ? 'the “' + label + '” button' : 'the website’s buttons');
       buttons.push({ n: n, r: r, s: s, w: w, cs: [hex(own)] });
     } else if (grad && (countable(grad[0]) || countable(grad[1]))) {
@@ -165,7 +264,7 @@
       var gw = 0;
       grad.forEach(function (c) {
         if (!countable(c)) return;
-        var cw = size * (sat(c) >= 40 ? 1 : 0.4); gw = Math.max(gw, cw);
+        var cw = size * (sat(c) >= 40 ? 1 : grey); gw = Math.max(gw, cw);
         add(c, cw, (label ? 'the “' + label + '” button' : 'the website’s buttons') + ' (gradient)');
       });
       buttons.push({ n: n, r: r, s: s, w: gw, cs: grad.map(hex) });
