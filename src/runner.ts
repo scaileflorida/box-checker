@@ -402,20 +402,18 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
         await ctx.close();
       }
     };
-    const wide: Any[] = [];
-    for (const [i, device] of READ_ON.computer.entries()) wide.push(await read(device, i === 0 ? 'laptop' : undefined));
-    const computer = wide[0];
+    const computers: Any[] = [];
+    for (const [i, device] of READ_ON.computer.entries()) computers.push(await read(device, i === 0 ? 'laptop' : undefined));
+    const tablets: Any[] = [];
+    for (const device of READ_ON.tablet) tablets.push(await read(device));
+    const computer = computers[0];
     const phone = await read(READ_ON.phone, 'phone');
+    const wide = [...computers, ...tablets];
     hide({ website: [computer.url, phone.url, ...wide.map((w) => w.url)] }); // where the website sent the browser, if elsewhere
-    const most = (side: 'bottom-right' | 'bottom-left') => Math.max(...wide.map((w) => w.blocked[side] as number));
-    // A top bar that stays on screen: the tallest at any computer width (a tablet's may be taller).
-    const top = (k: 'fixedHeight' | 'bottom') => Math.max(0, ...wide.map((w) => Number(w.header?.[k]) || 0));
-    const header = computer.header || top('fixedHeight') ? { background: computer.header?.background ?? null, fixedHeight: top('fixedHeight'), bottom: top('fixedHeight') ? top('bottom') : 0 } : null;
     const colours = siteColours(computer, phone);
     const signals: DesignSignals = {
       url: computer.url, title: computer.title, background: computer.background, text: computer.text, brand: colours.brand, brandFrom: colours.brandFrom,
-      candidates: colours.candidates, buttonRadius: computer.buttonRadius, font: computer.font, header, surface: computer.surface ?? null,
-      computer: { blocked: { 'bottom-right': most('bottom-right'), 'bottom-left': most('bottom-left') } },
+      candidates: colours.candidates, buttonRadius: computer.buttonRadius, font: computer.font, ...groupFacts(computers, tablets), surface: computer.surface ?? null,
       phone: { blocked: phone.blocked, bottomBar: phone.bottomBar, otherChat: phone.otherChat || wide.some((w) => w.otherChat) },
     };
     log(pub ? 'Read the website.' : `Read the website: background ${signals.background ?? '?'}, brand ${signals.brand ?? '?'} (${signals.brandFrom ?? 'not found'}), buttons ${signals.buttonRadius ?? '?'}px, font ${signals.font?.family ?? '?'}${signals.font?.web ? ' (web font)' : ''}.`);
@@ -645,6 +643,27 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  */
 type Colour = { color: string; weight: number; from: string };
 type ReadColours = { brand: string | null; brandFrom?: string; candidates: Colour[] };
+
+type GroupRead = { blocked?: Record<string, unknown>; bottomBar?: boolean; header?: { background?: string | null; fixedHeight?: number; bottom?: number } | null };
+/**
+ * The header and corner facts for each group of the box's places (request 13, December 5): computer-size screens
+ * (1200 px and wider) and tablet-size ones (above phone mode, under 1200 px), each the biggest over the screens read
+ * in that group. The header's colour comes from the first computer screen (the laptop).
+ */
+export function groupFacts(computers: GroupRead[], tablets: GroupRead[]): Pick<DesignSignals, 'header' | 'computer' | 'tablet'> {
+  const most = (rs: GroupRead[], side: 'bottom-right' | 'bottom-left') => Math.max(0, ...rs.map((r) => Number(r.blocked?.[side]) || 0));
+  const corners = (rs: GroupRead[]) => ({ 'bottom-right': most(rs, 'bottom-right'), 'bottom-left': most(rs, 'bottom-left') });
+  const top = (rs: GroupRead[], k: 'fixedHeight' | 'bottom') => Math.max(0, ...rs.map((r) => Number(r.header?.[k]) || 0));
+  // A top bar that stays on screen: how far down it reaches, and where it ends at the top of the page (only when it stays).
+  const bar = (rs: GroupRead[]) => { const fixedHeight = top(rs, 'fixedHeight'); return { fixedHeight, bottom: fixedHeight ? top(rs, 'bottom') : 0 }; };
+  const c = bar(computers);
+  const first = computers[0];
+  return {
+    header: first?.header || c.fixedHeight ? { background: first?.header?.background ?? null, ...c } : null,
+    computer: { blocked: corners(computers), bottomBar: computers.some((r) => !!r.bottomBar) },
+    ...(tablets.length ? { tablet: { blocked: corners(tablets), bottomBar: tablets.some((r) => !!r.bottomBar), header: bar(tablets) } } : {}),
+  };
+}
 /**
  * The website's colours: the laptop's first, then colours that only show on phones (a "Call now" bar shown up to
  * 768 px), marked "(on phones)". When the laptop shows no colour at all, the phone's main colour is the brand.

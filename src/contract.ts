@@ -47,9 +47,13 @@ export interface DesignSignals {
   candidates: { color: string; weight: number; from: string }[];
   buttonRadius: number | null;
   font: { family: string; web: boolean } | null;
+  /** The top bar; fixedHeight and bottom on computer-size screens (1200 px and wider). Tablets': `tablet.header`. */
   header: { background: string | null; fixedHeight?: number; bottom?: number } | null;
   /** The colour of the website's cards (boxes set apart from the page), or null. */
   surface?: string | null;
-  computer: { blocked: Corners };
+  /** Computer-size screens (1200 px and wider). */
+  computer: { blocked: Corners; bottomBar?: boolean };
+  /** Tablet-size screens (above phone mode, under 1200 px): the biggest over those read (December 5, request 13). */
+  tablet?: { blocked: Corners; bottomBar: boolean; header: { fixedHeight: number; bottom: number } };
   phone: { blocked: Corners; bottomBar: boolean; otherChat: boolean };
 }

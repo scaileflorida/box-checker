@@ -85,12 +85,13 @@ export const DEVICES: Device[] = [
 ];
 
 /**
- * Where the matcher reads the website. Colours, corners and font: on the laptop. The box uses its "computer"
- * position on every screen wider than 480 px, so the website's own bars and buttons are read on a laptop, a
- * tablet and a folding phone's 484-px outer screen too (many websites show a "Call now" bar up to 768 px), and
- * the bubble keeps clear of the biggest. Its "phone" position: on a phone.
+ * Where the matcher reads the website. Colours, corners and font: on the laptop (the first of `computer`). The
+ * website's own bars and buttons are read per group of the box's places (request 13, December 5): `computer`
+ * for screens 1200 px and wider (a laptop), `tablet` for screens above phone mode and under 1200 px (an iPad
+ * mini and a folding phone's 484-px outer screen: many websites show a "Call now" bar up to 768 px), `phone`
+ * on a phone. A design without a tablet place uses the computer place on tablets, so it keeps clear of both.
  */
-export const READ_ON: { computer: (Custom | string)[]; phone: Custom | string } = { computer: [laptop(1366, 657), 'iPad Mini', 'Galaxy Z Fold 6 Cover'], phone: 'Pixel 8' };
+export const READ_ON: { computer: (Custom | string)[]; tablet: (Custom | string)[]; phone: Custom | string } = { computer: [laptop(1366, 657)], tablet: ['iPad Mini', 'Galaxy Z Fold 6 Cover'], phone: 'Pixel 8' };
 
 /** Playwright's options for opening a page as this device in this browser. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
