@@ -68,13 +68,25 @@ export function skillCommand(skill: SkillBundle): string {
   return `/${plugin}:${skills[0]} input.json`;
 }
 
+/**
+ * The answer's format as `--json-schema` takes it. Claude Code's checker refuses a format that names its JSON Schema
+ * version ("$schema": the 2020-12 one in the skill's output schema): "no schema with key or ref …" (first real job,
+ * December 5). So that line goes; the rest ($id, $defs and $ref included) is accepted as it is. The engine checks
+ * every answer again with its own rules.
+ */
+export function cliSchema(schema: unknown): unknown {
+  if (!schema || typeof schema !== 'object' || Array.isArray(schema)) return schema;
+  const { $schema: _version, ...rest } = schema as Record<string, unknown>;
+  return rest;
+}
+
 /** The arguments of one call (after the command). */
 export function claudeArgs(o: { prompt: string; skillDir: string; schema: unknown; model?: string; effort?: string; tools?: string }): string[] {
   return [
     '-p', o.prompt,
     '--restricted', '--tools', o.tools || 'Read', '--strict-mcp-config',
     '--plugin-dir', o.skillDir, '--add-dir', o.skillDir,
-    '--output-format', 'json', '--json-schema', JSON.stringify(o.schema),
+    '--output-format', 'json', '--json-schema', JSON.stringify(cliSchema(o.schema)),
     ...(o.model ? ['--model', o.model] : []),
     ...(o.effort ? ['--effort', o.effort] : []),
   ];
