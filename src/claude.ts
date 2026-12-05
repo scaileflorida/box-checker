@@ -56,8 +56,18 @@ export interface DesignerOptions {
 export const DESIGNER_TIMEOUT_MS = 10 * 60_000;
 const SAFE_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
 const PICTURE = /^[a-z0-9][a-z0-9._-]*\.png$/;
-/** What the call's environment never gets: the robot's own keys (the call only needs the plan token). */
-const PRIVATE_ENV = /^(DESIGN_JOB_KEY|ACTIONS_ID_TOKEN_REQUEST_.*|ACTIONS_RUNTIME_TOKEN|GITHUB_TOKEN|GH_TOKEN)$/;
+/**
+ * The only settings the call gets (security item A, December 5): what the claude command needs to start, find its
+ * files and folders, reach Anthropic through a proxy, and the owners' plan token. Everything else on the machine
+ * stays out: the robot's own job key, GitHub's tokens and anything a step adds. An Anthropic API key stays out too:
+ * the designer runs on the owners' plan only, never on a pay-per-use key. ANTHROPIC_BASE_URL stays in: a test on a
+ * computer cuts the call off from the internet with it.
+ */
+const CALL_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TMP|TEMP|LANG|LANGUAGE|LC_[A-Z]+|TERM|TZ|XDG_(CONFIG|CACHE|DATA|STATE)_HOME|XDG_RUNTIME_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR|ANTHROPIC_BASE_URL|DISABLE_AUTOUPDATER|DISABLE_TELEMETRY|DISABLE_ERROR_REPORTING|CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SYSTEMROOT|SystemRoot|WINDIR|APPDATA|LOCALAPPDATA|USERPROFILE|PATHEXT|COMSPEC)$/;
+/** The call's settings: only the named ones, from the robot's own. */
+export function callEnv(from: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.entries(from).filter((e): e is [string, string] => CALL_ENV.test(e[0]) && typeof e[1] === 'string'));
+}
 
 /** The plugin's name and its skill's name, from the bundle: the call starts with "/<plugin>:<skill> input.json". */
 export function skillCommand(skill: SkillBundle): string {
@@ -136,7 +146,7 @@ export function claudeDesigner(o: DesignerOptions): Designer {
     writeFileSync(join(skillDir, f.path), f.content);
   }
   const [cmd, ...pre] = o.command?.length ? o.command : ['claude'];
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !PRIVATE_ENV.test(k)));
+  const env = callEnv(process.env);
   let n = 0;
   return {
     async call(input, pictures) {

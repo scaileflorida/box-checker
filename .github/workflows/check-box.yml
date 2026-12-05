@@ -16,7 +16,8 @@
 #                    (src/devices.ts) in Chromium, WebKit (Safari's engine) and Firefox.
 #                    With the owners' Claude plan token (secret CLAUDE_CODE_OAUTH_TOKEN), Claude designs the box
 #                    first (src/claude.ts): the claude command with the Read tool only, inside two folders, at most
-#                    10 minutes a call. Model and effort: the repository variables DESIGNER_MODEL and DESIGNER_EFFORT.
+#                    10 minutes a call. The command comes from designer/package-lock.json: an exact version, and every
+#                    file it downloads is checked against a sha512 fingerprint (npm refuses one that differs). Model and effort: the repository variables DESIGNER_MODEL and DESIGNER_EFFORT.
 #                    With the token, only Claude designs: a failed call is asked once more. If Claude still can't
 #                    make the first design, the job stops before the devices ("Claude couldn't finish", nothing
 #                    changes on the website). If the plan's usage limit stops it, the job waits and the engine
@@ -86,6 +87,10 @@ jobs:
         run: npx playwright install --with-deps chromium webkit firefox
       # Only when the owners' plan token is set. If this fails, Claude's calls fail too: the job stops with
       # "Claude couldn't finish" and the reason on the review page (the rules never stand in once the plan is set).
+      # designer/package-lock.json pins Claude Code and its program for each kind of computer to exact versions,
+      # each with a sha512 fingerprint: npm refuses any download that doesn't match. Install steps run here (the main
+      # install above turns them off), and the lockfile holds only one: Claude Code's own, which copies its
+      # already-checked Linux program into place and downloads nothing.
       - name: The Claude designer's command (only with the owners' plan token)
         continue-on-error: true
         timeout-minutes: 5
@@ -93,8 +98,9 @@ jobs:
           HAS_PLAN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
         run: |
           if [ "$HAS_PLAN" != "true" ]; then echo "No plan token: the rules make the design."; exit 0; fi
-          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.337
-          claude --version
+          npm ci --prefix designer --no-audit --no-fund
+          echo "$PWD/designer/node_modules/.bin" >> "$GITHUB_PATH"
+          designer/node_modules/.bin/claude --version
       - name: The website, then every device
         id: run
         env:

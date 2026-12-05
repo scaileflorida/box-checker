@@ -37,7 +37,7 @@ works for, its data, its settings and every key stay private, somewhere else.
 | A copy (fork) of this repository pretends to be the robot | The service checks GitHub's signature, this repository's exact name and number, the `main` branch, this workflow file, and that a person or the service pressed "Run workflow". A copy fails every one. |
 | A client's website shows in the public logs | The robot hides every form of the website address and the business name. GitHub masks them too. Pictures, colours, fonts and problem details never go in the log; they go to the private review page only. |
 | A run keeps files with client data | It keeps none. No files are saved on GitHub. |
-| A package or action is swapped for a bad one | Actions are pinned to exact versions by their full code fingerprint (commit), all made by GitHub. Packages are pinned to exact versions in `package-lock.json` and come from the npm registry only. Install scripts are turned off. The one exception is the `claude` command (an exact version, from the npm registry), installed only when the owners' plan is connected. |
+| A package or action is swapped for a bad one | Actions are pinned to exact versions by their full code fingerprint (commit), all made by GitHub. Packages are pinned to exact versions in `package-lock.json` and come from the npm registry only. Install scripts are turned off. The one exception is the `claude` command, installed only when the owners' plan is connected: from its own `designer/package-lock.json` (an exact version, every download checked against its sha512 fingerprint), with only its own install step, which copies its checked program into place. |
 | A website's hidden text tells Claude what to do | Claude gets one tool, Read, limited to two folders: the job's pictures and the design instructions. It can't run commands, open web pages or read anything else. The service checks every answer: only the box's look can change, checked like any design. Anything else is refused, and the design isn't used. |
 | The owners' Claude plan token leaks | It's a GitHub secret, given only to the step that runs the robot. The job key and GitHub's own keys are removed before Claude starts. What Claude sees and says goes to the private review page, never to the log. |
 | A stranger changes the robot | Only the owners can change `main` or press "Run workflow". Pull requests from strangers never run anything here. |
@@ -54,7 +54,8 @@ DESIGN_ENGINE=https://ENGINE DESIGN_JOB=<job number> DESIGN_JOB_KEY=<key> npx ts
 ```
 
 The key comes from the private review page ("Get a key"). For Claude's design, also install the `claude`
-command and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPhone Safari needs a Mac with Xcode:
+command from its lockfile (`npm ci --prefix designer`, then put `designer/node_modules/.bin` first on your PATH)
+and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPhone Safari needs a Mac with Xcode:
 `npx tsx src/iphone.ts` with the same three settings.
 
 ## Files
@@ -64,6 +65,7 @@ command and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPho
 | `src/claim.ts` | Shows GitHub's signed ID to the service and gets the job's key. |
 | `src/run.ts`, `src/runner.ts` | Reads the website, then checks every screen. |
 | `src/claude.ts` | Runs Claude's design step (the `claude` command, Read only), one call at a time. |
+| `designer/package.json`, `designer/package-lock.json` | The `claude` command's exact version, with a sha512 fingerprint for every download. |
 | `src/devices.ts` | The list of screens. |
 | `src/check.js`, `src/signals.js` | What runs inside the page: the checks, and reading the website's look. |
 | `src/iphone.ts`, `src/safari-stage.ts`, `src/simulator.ts` | Real iPhone Safari on a Mac. |

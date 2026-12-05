@@ -99,6 +99,23 @@ export const hideScript = (sels: string[]) => `(function () {
   document.addEventListener('DOMContentLoaded', add);
 })();`;
 
+/**
+ * A page error that is the chat box's own (counted by "no errors from the chat box"), or null. The box's code is in
+ * the stack (it is loaded from the pretend address); the website's own errors never count. Playwright's Safari
+ * engine also reports Safari's "Fetch API cannot load <address> due to access control checks." as a page error:
+ * for the pretend address that only means the robot's pretend engine didn't answer one request (seen on an iPad and
+ * an iPhone, December 5; the box shrugs it off and asks again). A message that names a cross-site reason ("… is
+ * not allowed by Access-Control-…") still counts: the live engine would refuse that request too.
+ */
+export function boxError(err: Error): string | null {
+  const stack = String(err.stack ?? '');
+  if (!stack.includes(FAKE_HOST)) return null;
+  const msg = String(err.message);
+  const fake = FAKE.replace(/[.]/g, '\\.');
+  if (new RegExp(`^(Fetch API|XMLHttpRequest) cannot load ${fake}/\\S* due to access control checks\\.?$`).test(msg)) return null;
+  return msg.slice(0, 200);
+}
+
 export interface RunnerOptions {
   /** The engine's address, e.g. https://engine.example. */
   engine: string;
@@ -215,7 +232,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
       if (box) await ctx.addInitScript({ content: INJECT });
       const page = await ctx.newPage();
       const errors: string[] = [];
-      page.on('pageerror', (err: Error) => { if (String(err.stack ?? '').includes(FAKE_HOST)) errors.push(String(err.message).slice(0, 200)); });
+      page.on('pageerror', (err: Error) => { const e = boxError(err); if (e) errors.push(e); });
       await page.goto(website, { waitUntil: 'load', timeout: 45_000 });
       await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
       return { ctx, page, errors };

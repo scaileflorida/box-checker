@@ -1,0 +1,8 @@
+{
+  "name": "box-checker-designer",
+  "private": true,
+  "description": "The Claude designer's command, installed only when the owners' plan token is set. The lockfile pins it and its Linux program by sha512 fingerprint.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.337"
+  }
+}
