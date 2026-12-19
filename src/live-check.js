@@ -1,0 +1,89 @@
+// The iPhone check, inside the page: runs in real iPhone Safari (Apple's iOS Simulator) and reports to
+// the Mac it runs on (scripts/iphone-check/run.ts). It looks for the four problems the owner found on an
+// iPhone on December 3: page zoom, the message box under the keyboard, the page behind moving, the keyboard
+// jumping up on open. Plain JavaScript that Safari runs as it is.
+(function () {
+  var errors = [];
+  window.addEventListener('error', function (e) { errors.push(String(e.message || e)); });
+  window.addEventListener('unhandledrejection', function (e) { errors.push('promise: ' + String(e.reason)); });
+  var R = { userAgent: navigator.userAgent, screen: screen.width + 'x' + screen.height, checks: [] };
+  function ok(name, pass, detail) { R.checks.push({ name: name, pass: !!pass, detail: detail === undefined ? '' : String(detail) }); }
+  function post(path, body) { return fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) }).then(function (r) { return r.text(); }); }
+  function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+  function px(n) { return Math.round(n); }
+
+  async function run() {
+    var host = null, root = null, bubble = null;
+    for (var i = 0; i < 150 && !bubble; i++) {
+      host = document.querySelector('[data-front-desk-chat]');
+      root = host && host.shadowRoot;
+      bubble = root && root.querySelector('button.bubble');
+      if (!bubble) await wait(100);
+    }
+    ok('the chat box shows on the page', bubble, bubble ? 'bubble found' : 'no bubble after 15 seconds');
+    if (!bubble) return;
+    var vv = window.visualViewport;
+    ok('the page starts at normal size (not zoomed)', vv && Math.abs(vv.scale - 1) < 0.01, vv ? 'scale ' + vv.scale : 'no visualViewport');
+    ok('Safari reports a touch screen', matchMedia('(pointer: coarse)').matches, 'pointer: coarse = ' + matchMedia('(pointer: coarse)').matches);
+
+    document.body.style.minHeight = '3000px';
+    window.scrollTo(0, 600);
+    await wait(400);
+    var y0 = window.scrollY;
+    await post('/shot?name=closed');
+
+    bubble.click();
+    await wait(1200);
+    var panel = root.getElementById('fd-panel'), input = root.getElementById('fd-input');
+    ok('the chat opens', panel && !panel.hidden, panel ? 'hidden = ' + panel.hidden : 'no panel');
+
+    // 1. iPhones zoom the whole page when a field's text is under 16px.
+    var small = [];
+    root.querySelectorAll('textarea, input[type=text], input[type=tel], input[type=email]').forEach(function (n) {
+      var size = parseFloat(getComputedStyle(n).fontSize);
+      if (size < 16) small.push((n.id || n.name || n.tagName.toLowerCase()) + ' ' + size + 'px');
+    });
+    ok('every text field is at least 16px (no iPhone zoom)', small.length === 0, small.length ? small.join(', ') : 'message box ' + getComputedStyle(input).fontSize);
+
+    // 4. Opening moves focus to the chat itself, not the message box (no keyboard over the greeting).
+    var a = root.activeElement;
+    ok('opening puts focus on the chat, not the message box (no keyboard jumping up)', a === panel, a ? (a.id || a.className) : 'nothing focused');
+
+    // 3. The page behind is held where it was.
+    var lock = document.documentElement.style.overflow;
+    ok('the page behind is held in place', lock === 'hidden' && Math.abs(window.scrollY - y0) <= 1, 'overflow "' + lock + '", scrolled ' + px(window.scrollY) + ' (was ' + px(y0) + ')');
+    var log = root.querySelector('.log');
+    ok('swipes in the chat stop at the chat', log && getComputedStyle(log).overscrollBehaviorY === 'contain', log ? getComputedStyle(log).overscrollBehaviorY : 'no log');
+
+    // 2. The chat fills the part of the screen Safari shows, so the keyboard can't cover the message box.
+    var pr = panel.getBoundingClientRect(), ir = input.getBoundingClientRect();
+    ok('the chat fills the visible screen', vv && Math.abs(pr.top - vv.offsetTop) <= 1 && Math.abs(pr.height - vv.height) <= 1,
+      'chat top ' + px(pr.top) + ' height ' + px(pr.height) + '; visible top ' + px(vv.offsetTop) + ' height ' + px(vv.height));
+    ok('the message box is fully on screen', ir.top >= 0 && ir.bottom <= vv.offsetTop + vv.height + 1, 'message box ' + px(ir.top) + ' to ' + px(ir.bottom) + ' of ' + px(vv.offsetTop + vv.height));
+    ok('nothing sticks out sideways', document.documentElement.scrollWidth <= window.innerWidth + 1 && pr.right <= window.innerWidth + 1,
+      'page ' + document.documentElement.scrollWidth + ', chat right edge ' + px(pr.right) + ', screen ' + window.innerWidth);
+
+    // Accessibility, in Safari's own engine (axe-core, served by the Mac).
+    try {
+      await new Promise(function (done, fail) { var s = document.createElement('script'); s.src = '/axe.js'; s.onload = done; s.onerror = fail; document.head.appendChild(s); });
+      var res = await window.axe.run({ include: [['[data-front-desk-chat]']] }, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } });
+      ok('accessibility (axe-core, WCAG 2.2 AA)', res.violations.length === 0, res.violations.map(function (v) { return v.id; }).join(', ') || 'no problems');
+    } catch (e) {
+      ok('accessibility (axe-core, WCAG 2.2 AA)', false, 'axe-core did not load: ' + e);
+    }
+    await post('/shot?name=open');
+
+    var close = root.querySelector('.panel header button.ib:not([aria-controls])');
+    close.click();
+    await wait(800);
+    ok('closing puts the page back where it was', document.documentElement.style.overflow === '' && Math.abs(window.scrollY - y0) <= 1, 'overflow "' + document.documentElement.style.overflow + '", scrolled ' + px(window.scrollY));
+    ok('closing clears the chat\'s size', panel.style.top + panel.style.height === '', panel.style.top + ' ' + panel.style.height);
+  }
+
+  window.addEventListener('load', function () {
+    run().catch(function (e) { ok('the check finished', false, e && e.stack ? e.stack : String(e)); }).then(function () {
+      ok('no script errors on the page', errors.length === 0, errors.join(' | ') || 'none');
+      return post('/result', R);
+    });
+  });
+})();

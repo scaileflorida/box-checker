@@ -24,6 +24,13 @@ On a fix try it sees the screens that failed and fixes them. The service checks 
 
 Before the plan is connected, the service's fixed rules make the design.
 
+## Live iPhone check
+
+A second, separate check (`Live iPhone check` in the Actions tab): the chat box as the live service serves it,
+in real iPhone Safari, on a fictional sample website (Example Plumbing). Before a new version of the service
+goes live, the version gets a test address first, this check runs against it, and the version goes live only if
+every check passes. It only opens and closes the chat; it never sends a message.
+
 ## Why this repository is public
 
 GitHub runs public repositories' robots for free. Only the checking robot is here. The service it
@@ -41,6 +48,7 @@ works for, its data, its settings and every key stay private, somewhere else.
 | A website's hidden text tells Claude what to do | Claude gets one tool, Read, limited to two folders: the job's pictures and the design instructions. It can't run commands, open web pages or read anything else. The service checks every answer: only the box's look can change, checked like any design. Anything else is refused, and the design isn't used. |
 | The owners' Claude plan token leaks | It's a GitHub secret, given only to the step that runs the robot. The job key and GitHub's own keys are removed before Claude starts. What Claude sees and says goes to the private review page, never to the log. |
 | A stranger changes the robot | Only the owners can change `main` or press "Run workflow". Pull requests from strangers never run anything here. |
+| The live iPhone check leaks something | It uses one setting, `LIVE_CHAT_KEY`: the public key of an Example test box (a chat box key is in every website's page anyway; it's still hidden in the log). The service address must be one of the owners' `workers.dev` addresses. The website is fictional. |
 | A run reaches more than it needs | Each stage may only read this code and ask GitHub for its ID. Nothing else. |
 
 ## Run it by hand
@@ -56,7 +64,8 @@ DESIGN_ENGINE=https://ENGINE DESIGN_JOB=<job number> DESIGN_JOB_KEY=<key> npx ts
 The key comes from the private review page ("Get a key"). For Claude's design, also install the `claude`
 command from its lockfile (`npm ci --prefix designer`, then put `designer/node_modules/.bin` first on your PATH)
 and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPhone Safari needs a Mac with Xcode:
-`npx tsx src/iphone.ts` with the same three settings.
+`npx tsx src/iphone.ts` with the same three settings. The live iPhone check on a Mac:
+`LIVE_CHAT_KEY=<an Example test box's key> npx tsx src/live-iphone.ts`.
 
 ## Files
 
@@ -71,7 +80,9 @@ and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPhone Safar
 | `src/iphone.ts`, `src/safari-stage.ts`, `src/simulator.ts` | Real iPhone Safari on a Mac. |
 | `src/publiclog.ts` | Hides the website and business name in the public log. |
 | `src/contract.ts` | The limits and shapes the service expects. |
+| `src/live-iphone.ts`, `src/live-check.js`, `src/live-page.html` | The live iPhone check: the runner, what runs inside the page, and the fictional sample website. |
 | `.github/workflows/check-box.yml` | The robot's run on GitHub. |
+| `.github/workflows/live-iphone.yml` | The live iPhone check's run on GitHub. |
 
 ## Reporting a security problem
 

@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Sample website for local tests (step 11): a pretend plumber's site. Example business, people and numbers.
+     The chat box is added with one line, where the comment CHAT-BOX sits. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Example Plumbing (Example) · Leaks, drains and water heaters</title>
+<meta name="robots" content="noindex">
+<style>
+  :root{--blue:#1d4ed8;--ink:#0f172a;--soft:#475569;--line:#e2e8f0}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Helvetica Neue",Arial,sans-serif;color:var(--ink);line-height:1.55;background:#fff}
+  .demo{margin:0;padding:8px 24px;background:#fef3c7;font-size:13px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .logo{font-weight:800;font-size:20px;color:var(--blue);text-decoration:none}
+  nav a{color:var(--ink);text-decoration:none;margin-left:18px;font-weight:600}
+  .tel{font-weight:800;color:var(--blue);text-decoration:none}
+  .hero{padding:56px 24px;background:linear-gradient(135deg,#dbeafe,#f8fafc)}
+  .hero h1{font-size:40px;line-height:1.15;margin:0 0 12px;max-width:680px}
+  .hero p{font-size:18px;color:var(--soft);max-width:600px;margin:0 0 20px}
+  .cta{display:inline-block;background:var(--blue);color:#fff;padding:12px 20px;border-radius:8px;font-weight:700;text-decoration:none}
+  section{padding:40px 24px;max-width:1080px;margin:0 auto}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+  .card{border:1px solid var(--line);border-radius:12px;padding:18px}
+  .card h3{margin:0 0 6px}
+  footer{padding:28px 24px;background:#0f172a;color:#cbd5e1;font-size:14px}
+  footer a{color:#fff}
+</style></head>
+<body>
+<p class="demo">Sample website for local tests. Example Plumbing is an Example business; nothing here is real.</p>
+<header><a class="logo" href="#top">Example Plumbing</a>
+  <nav aria-label="Main"><a href="#services">Services</a><a href="#area">Service area</a><a href="#contact">Contact</a></nav>
+  <a class="tel" href="tel:+13055550170">(305) 555-0170</a></header>
+<main id="top">
+  <div class="hero"><h1>Leaks, clogs and water heaters, fixed right (Example)</h1>
+    <p>Family-run plumbing for Example County. Ask a question in the chat any time, day or night, in English or Spanish.</p>
+    <a class="cta" href="#contact">Request a visit</a></div>
+  <section id="services"><h2>Services</h2><div class="grid">
+    <div class="card"><h3>Leaks</h3><p>Dripping faucets, pipes under the sink, hidden leaks.</p></div>
+    <div class="card"><h3>Drains</h3><p>Kitchen, bathroom and main line clogs.</p></div>
+    <div class="card"><h3>Water heaters</h3><p>Repairs and new tank or tankless heaters.</p></div>
+    <div class="card"><h3>Fixtures</h3><p>Toilets, faucets, showers and garbage disposals.</p></div>
+  </div></section>
+  <section id="area"><h2>Service area</h2><p>Example County (Example), ZIP codes 33100 to 33199.</p></section>
+  <section id="contact"><h2>Contact</h2><p>Call <a href="tel:+13055550170">(305) 555-0170</a>, or use the chat in the corner.</p>
+    <p>Monday to Friday 7 AM to 6 PM, Saturday 8 AM to 1 PM.</p></section>
+</main>
+<footer>© Example Plumbing (Example). A sample website for tests.</footer>
+<!--CHAT-BOX-->
+</body></html>
