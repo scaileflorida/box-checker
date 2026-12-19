@@ -10,8 +10,9 @@
 # checks itself (src/live-check.js): the box opens and closes, fits the screen, and passes the accessibility check.
 # It never sends a chat message. Pictures: the run's "live-iphone-shots" download.
 #
-# What it needs: the repository secret LIVE_CHAT_KEY, the public key of an Example test box whose allowed websites
-# include 127.0.0.1:8765. No password or private key: a chat box key is already public in any website's page.
+# What it needs: the public key of an Example test box whose allowed websites include 127.0.0.1:8765, as the
+# repository secret LIVE_CHAT_KEY or the chat_key box when it starts. No password or private key: a chat box key is
+# already public in the page of any website that shows the box.
 name: Live iPhone check
 
 on:
@@ -19,6 +20,10 @@ on:
     inputs:
       engine:
         description: 'The service address (empty: the live one; the test address before a version goes live)'
+        required: false
+        default: ''
+      chat_key:
+        description: 'The Example test box public key (empty: the LIVE_CHAT_KEY secret)'
         required: false
         default: ''
       iphones:
@@ -49,7 +54,7 @@ jobs:
       - name: The live chat box on iPhones
         env:
           LIVE_ENGINE: ${{ inputs.engine }}
-          LIVE_CHAT_KEY: ${{ secrets.LIVE_CHAT_KEY }}
+          LIVE_CHAT_KEY: ${{ inputs.chat_key || secrets.LIVE_CHAT_KEY }}
           IPHONES: ${{ inputs.iphones }}
           DESIGN_PUBLIC_LOG: '1'
         run: npx tsx src/live-iphone.ts

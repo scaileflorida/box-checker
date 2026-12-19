@@ -48,7 +48,7 @@ works for, its data, its settings and every key stay private, somewhere else.
 | A website's hidden text tells Claude what to do | Claude gets one tool, Read, limited to two folders: the job's pictures and the design instructions. It can't run commands, open web pages or read anything else. The service checks every answer: only the box's look can change, checked like any design. Anything else is refused, and the design isn't used. |
 | The owners' Claude plan token leaks | It's a GitHub secret, given only to the step that runs the robot. The job key and GitHub's own keys are removed before Claude starts. What Claude sees and says goes to the private review page, never to the log. |
 | A stranger changes the robot | Only the owners can change `main` or press "Run workflow". Pull requests from strangers never run anything here. |
-| The live iPhone check leaks something | It uses one setting, `LIVE_CHAT_KEY`: the public key of an Example test box (a chat box key is in every website's page anyway; it's still hidden in the log). The service address must be one of the owners' `workers.dev` addresses. The website is fictional. |
+| The live iPhone check leaks something | It uses one setting, `LIVE_CHAT_KEY` (a secret, or the `chat_key` box when it starts): the public key of an Example test box (a chat box key is in every website's page anyway; it's still hidden in the log). The service address must be one of the owners' `workers.dev` addresses. The website is fictional. |
 | A run reaches more than it needs | Each stage may only read this code and ask GitHub for its ID. Nothing else. |
 
 ## Run it by hand
