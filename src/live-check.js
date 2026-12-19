@@ -73,7 +73,9 @@
     }
     await post('/shot?name=open');
 
-    var close = root.querySelector('.panel header button.ib:not([aria-controls])');
+    // The close X (class cx). Not "the first header button": with Home on, that is the back arrow (Dec 19: the
+    // live check on Example Cool Air, Home on, pressed Back and the box stayed open).
+    var close = root.querySelector('.panel header button.cx');
     close.click();
     await wait(800);
     ok('closing puts the page back where it was', document.documentElement.style.overflow === '' && Math.abs(window.scrollY - y0) <= 1, 'overflow "' + document.documentElement.style.overflow + '", scrolled ' + px(window.scrollY));
