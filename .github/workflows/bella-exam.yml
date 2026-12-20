@@ -1,0 +1,44 @@
+# The answer exam gate: before a new version of the service goes live, Bella must still give every business's
+# typed prices right. The new version first gets a test address (https://check-scaile-engine.scaileflorida.workers.dev);
+# this asks it to run the exam for each switched-on business and the practice business, and fails if any has
+# new wrong answers. The service records each result, and Admin shows the gate.
+#
+# How it starts: by hand ("Run workflow"), by the team before each new version.
+# How it gets in, with no password stored here: GitHub's short-lived signed ID for this run (src/exam-gate.ts).
+# This repository is public, so its logs are public: only counts and ids are printed, never a reply or a price.
+name: Answer exam
+
+on:
+  workflow_dispatch:
+    inputs:
+      engine:
+        description: 'The service address to test (empty: the test address of the next version)'
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: bella-exam
+  cancel-in-progress: false
+
+jobs:
+  exam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: The answer exam on the new version
+        env:
+          EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
+          EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+        run: npx tsx src/exam-gate.ts
