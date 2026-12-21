@@ -1,22 +1,26 @@
-// The live iPhone check: the chat box as the live service serves it, in real iPhone Safari (Apple's iOS
-// Simulator on a Mac). Runs free on GitHub's Mac machines from the public box-checker repository
-// (.github/workflows/live-iphone.yml), or on any Mac with Xcode:
-//   LIVE_CHAT_KEY=<an Example test box's public key> npx tsx src/live-iphone.ts
-// It serves a fictional sample website (Example Plumbing) on this Mac, with the live chat box's one line in it,
-// opens it in Safari on each iPhone, and the page checks itself (live-check.js) and reports back. It only opens
+// The live phone check: the chat box as the live service serves it. Two parts, both free on GitHub from the public
+// box-checker repository (.github/workflows/live-iphone.yml):
+//   LIVE_PHONES=sizes  every phone size we support, in Safari's and Chrome's engines, on Linux (phone-sizes.ts)
+//   (otherwise)        real iPhone Safari, Apple's iOS Simulator, on a Mac with Xcode (simulator.ts)
+// By hand: LIVE_CHAT_KEY=<an Example test box's public key> npx tsx src/live-iphone.ts
+// It serves a fictional sample website (Example Plumbing) on this machine, with the live chat box's one line in it,
+// opens it on each phone, and the page checks itself (live-check.js) and reports back. It only opens
 // and closes the chat: it never sends a message. Pictures go in live-iphone-shots/.
 // Settings:
 //   LIVE_CHAT_KEY  the public key of an Example test box whose allowed websites include 127.0.0.1:<port>
 //   LIVE_ENGINE    the service's address (only https://<name>.scaileflorida.workers.dev; that one by default)
-//   LIVE_PORT      the sample website's port on this Mac (8765 by default; must match the box's allowed websites)
-//   IPHONES        "iPhone 16e,iPhone 17 Pro Max" (names as Xcode lists them); otherwise the smallest and largest.
+//   LIVE_PORT      the sample website's port on this machine (8765 by default; must match the box's allowed websites)
+//   IPHONES        Mac only: "iPhone 16e,iPhone 17 Pro Max" (names as Xcode lists them); otherwise the smallest
+//                  and largest.
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pickIphones, phoneFor, type Sim } from './simulator.ts';
+import { pickIphones, phoneFor } from './simulator.ts';
+import { phoneSizes, type SizedPhone } from './phone-sizes.ts';
+import type { Phone } from './safari-stage.ts';
 import { fail, say, summary } from './publiclog.ts';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -28,6 +32,9 @@ const AXE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.mi
 const SHOTS = join(process.cwd(), 'live-iphone-shots');
 
 type Check = { name: string; pass: boolean; detail: string };
+const SIZES = process.env.LIVE_PHONES === 'sizes';
+/** The name on GitHub's notes. */
+const TITLE = SIZES ? 'Phone sizes check' : 'Real iPhone check';
 type Report = { userAgent: string; screen: string; checks: Check[] };
 
 function settings() {
@@ -45,11 +52,22 @@ function settings() {
 async function main() {
   const { engine, key, port } = settings();
   mkdirSync(SHOTS, { recursive: true });
-  const { ios, sims } = pickIphones();
-  say(`Live chat box from ${engine}, iOS ${ios}. Checking: ${sims.map((s) => s.name).join(', ')}.`);
+  const tmp = mkdtempSync(join(tmpdir(), 'live-iphone-'));
+  let phones: (Phone | SizedPhone)[];
+  let where: string;
+  let closeAll = async () => {};
+  if (SIZES) {
+    ({ phones, closeAll } = phoneSizes());
+    where = "Safari's and Chrome's engines";
+  } else {
+    const { ios, sims } = pickIphones();
+    phones = sims.map((s) => phoneFor(s, ios, tmp));
+    where = `iOS ${ios}, Apple's simulator`;
+  }
+  say(`Live chat box from ${engine}, ${where}. Checking: ${phones.map((p) => p.name).join('; ')}.`);
 
   // The sample website and the check. The simulator shares the Mac's network, so 127.0.0.1 is this server.
-  let current: { sim: Sim; shot: (name: string) => Promise<void>; done: (r: Report) => void } | null = null;
+  let current: { shot: (name: string) => Promise<void>; done: (r: Report) => void } | null = null;
   const site = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const send = (type: string, body: string) => { res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
@@ -77,59 +95,73 @@ async function main() {
   });
   await new Promise<void>((ok, no) => { site.once('error', no); site.listen(port, '127.0.0.1', ok); });
 
-  const tmp = mkdtempSync(join(tmpdir(), 'live-iphone-'));
-  const results: { sim: Sim; report: Report | null; error?: string }[] = [];
-  for (const sim of sims) {
-    say(`\n${sim.name}: starting the simulator…`);
-    const phone = phoneFor(sim, ios, tmp);
+  const results: { phone: Phone; report: Report | null; error?: string }[] = [];
+  const check = async (phone: Phone | SizedPhone): Promise<Report> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const reported = new Promise<Report>((done, no) => {
-        // Starting the iPhone takes up to 10 minutes on GitHub's Mac; the page then has 4 minutes.
-        timer = setTimeout(() => no(new Error('Safari did not report back in time')), 840_000);
+        // Starting a simulator takes up to 10 minutes on GitHub's Mac; the page then has 4 minutes.
+        timer = setTimeout(() => no(new Error('the page did not report back in time')), SIZES ? 90_000 : 840_000);
         current = {
-          sim,
-          shot: async (name) => { const png = await phone.shot(); if (png) writeFileSync(join(SHOTS, `${sim.name.replace(/[^\w]+/g, '-')}-${name}.png`), png); },
+          shot: async (name) => { const png = await phone.shot(name); if (png) writeFileSync(join(SHOTS, `${phone.name.replace(/[^\w]+/g, '-')}-${name}.png`), png); },
           done: (r) => { clearTimeout(timer); done(r); },
         };
       });
       reported.catch(() => {});
-      await phone.open(`http://127.0.0.1:${port}/?iphone=${encodeURIComponent(sim.name)}`);
-      results.push({ sim, report: await reported });
-    } catch (e) {
-      results.push({ sim, report: null, error: String((e as Error).message ?? e) });
+      await phone.open(`http://127.0.0.1:${port}/?iphone=${encodeURIComponent(phone.name)}`);
+      const report = await reported;
+      if ('extra' in phone) {
+        // Never a silent pass: the bars checks run while the open chat is photographed.
+        report.checks.push(...(phone.extra.length ? phone.extra : [{ name: "the chat still fits when the browser's bars hide", pass: false, detail: 'this check did not run' }]));
+      }
+      return report;
     } finally {
       clearTimeout(timer);
       current = null;
       await phone.close();
     }
+  };
+  for (const phone of phones) {
+    if (!SIZES) say(`\n${phone.name}: starting the simulator…`);
+    let error = '';
+    // A phone that never reported (a slow download, a browser that didn't start) gets one more try. A check that
+    // ran and failed does not.
+    for (let attempt = 1; attempt <= (SIZES ? 2 : 1); attempt++) {
+      try { results.push({ phone, report: await check(phone) }); error = ''; break; } catch (e) { error = String((e as Error).message ?? e); }
+    }
+    if (error) results.push({ phone, report: null, error });
   }
+  await closeAll();
   site.close();
 
   // The report: the log and the run's summary page. Only check names and results: nothing private.
   let failed = 0;
-  const md: string[] = [`## Live chat box in real iPhone Safari (iOS ${ios}, Apple's simulator)`, ''];
-  for (const { sim, report, error } of results) {
-    md.push(`### ${sim.name}${report ? ` (screen ${report.screen})` : ''}`, '', '| Check | Result | Detail |', '|---|---|---|');
+  const md: string[] = [`## Live chat box: ${SIZES ? 'every phone size' : 'real iPhone Safari'} (${where})`, ''];
+  let broken = false;
+  for (const { phone, report, error } of results) {
+    md.push(`### ${phone.name}${report ? ` (screen ${report.screen})` : ''}`, '', '| Check | Result | Detail |', '|---|---|---|');
     if (!report) {
       failed++;
       md.push(`| The check ran | FAILED | ${(error ?? '').replace(/\|/g, '/')} |`);
-      say(`::error title=Live iPhone check (${sim.name})::${(error ?? '').replace(/[\r\n]+/g, ' ')}`);
+      say(`::error title=${TITLE} (${phone.name})::${(error ?? '').replace(/[\r\n]+/g, ' ')}`);
     } else {
       for (const c of report.checks) {
-        if (!c.pass) failed++;
+        if (!c.pass) { failed++; broken = true; }
         const detail = String(c.detail ?? '').replace(/\|/g, '/').replace(/[\r\n]+/g, ' ');
         md.push(`| ${c.name} | ${c.pass ? 'passed' : 'FAILED'} | ${detail} |`);
-        say(`${c.pass ? 'passed' : 'FAILED'}  ${sim.name}: ${c.name} (${detail})`);
-        if (!c.pass) say(`::error title=Live iPhone check (${sim.name})::${c.name}: ${detail}`);
+        say(`${c.pass ? 'passed' : 'FAILED'}  ${phone.name}: ${c.name} (${detail})`);
+        if (!c.pass) say(`::error title=${TITLE} (${phone.name})::${c.name}: ${detail}`);
       }
     }
     md.push('');
   }
-  md.push(failed ? `**${failed} check(s) failed.**` : '**Every check passed.**', '', 'Pictures: the run\'s "live-iphone-shots" download.');
+  md.push(failed ? `**${failed} check(s) failed.**` : '**Every check passed.**', '', 'Pictures: at the bottom of the run\'s page.');
   summary(md);
-  say(`::notice title=Live iPhone check::${failed ? `${failed} check(s) failed` : 'every check passed'} on ${results.map((r) => r.sim.name).join(' and ')} (iOS ${ios})`);
+  say(`::notice title=${TITLE}::${failed ? `${failed} check(s) failed` : 'every check passed'} on ${results.map((r) => r.phone.name).join('; ')} (${where})`);
+  // For the workflow's last step: "failed" means the chat box failed a check on a phone. A Mac whose iPhone never
+  // started or answered is "not checked": that says nothing about the chat box.
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `verdict=${broken ? 'failed' : failed ? 'not-checked' : 'passed'}\n`);
   process.exit(failed ? 1 : 0);
 }
 
-main().catch((e) => fail('Live iPhone check', e));
+main().catch((e) => fail(TITLE, e));

@@ -34,8 +34,8 @@ export interface Phone {
   browser: string;
   /** Opens the page in this phone's browser. */
   open: (url: string) => Promise<void>;
-  /** A picture of the phone's screen (PNG), or null. */
-  shot: () => Promise<Uint8Array | null>;
+  /** A picture of the phone's screen (PNG), or null. `name`: which moment ("closed", "open"). */
+  shot: (name?: string) => Promise<Uint8Array | null>;
   /** Done with this phone (switch it off). */
   close: () => Promise<void>;
 }
