@@ -34,12 +34,16 @@ on:
 permissions: {}
 
 concurrency:
-  group: live-iphone
+  group: live-iphone-trial
   cancel-in-progress: false
 
 jobs:
   iphone:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26-intel, macos-15-intel, macos-26, macos-15]
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -61,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: live-iphone-shots
+          name: live-iphone-shots-${{ matrix.mac }}
           path: live-iphone-shots/
           retention-days: 14
           if-no-files-found: ignore
