@@ -126,8 +126,9 @@ jobs:
     needs: devices
     # Not when the job stopped before the devices (Claude couldn't finish, or it waits for the plan's limit).
     if: inputs.iphones != 'skip' && needs.devices.outputs.stopped != 'true'
-    runs-on: macos-latest
-    timeout-minutes: 25
+    # Intel on purpose: GitHub runs short of its newer Macs (Dec 21); src/live-iphone.test.mjs guards it.
+    runs-on: macos-26-intel
+    timeout-minutes: 40
     permissions:
       contents: read
       id-token: write

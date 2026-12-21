@@ -26,10 +26,16 @@ Before the plan is connected, the service's fixed rules make the design.
 
 ## Live iPhone check
 
-A second, separate check (`Live iPhone check` in the Actions tab): the chat box as the live service serves it,
-in real iPhone Safari, on a fictional sample website (Example Plumbing). Before a new version of the service
-goes live, the version gets a test address first, this check runs against it, and the version goes live only if
-every check passes. It only opens and closes the chat; it never sends a message.
+A second, separate check (`Live iPhone check` in the Actions tab): the chat box as the live service serves it, on a
+fictional sample website (Example Plumbing). Before a new version of the service goes live, the version gets a test
+address first, this check runs against it, and the version goes live only if the run passes. It only opens and
+closes the chat; it never sends a message. Two parts:
+
+- **Every phone size (decides).** Every iPhone size from the X to today in Safari's engine, and every Android size
+  from 2017 to today in Chrome's, including the browser's bars hiding and showing. It runs on Linux, which is always
+  available.
+- **Real iPhone Safari (extra).** Apple's iOS Simulator on GitHub's Intel Macs. A failure here stops the version too,
+  but no Mac being free doesn't: the run says "wasn't checked this time" and still gives its answer.
 
 ## Why this repository is public
 
@@ -65,7 +71,8 @@ The key comes from the private review page ("Get a key"). For Claude's design, a
 command from its lockfile (`npm ci --prefix designer`, then put `designer/node_modules/.bin` first on your PATH)
 and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPhone Safari needs a Mac with Xcode:
 `npx tsx src/iphone.ts` with the same three settings. The live iPhone check on a Mac:
-`LIVE_CHAT_KEY=<an Example test box's key> npx tsx src/live-iphone.ts`.
+`LIVE_CHAT_KEY=<an Example test box's key> npx tsx src/live-iphone.ts`; every phone size, on any computer: the same
+with `LIVE_PHONES=sizes` (needs `npx playwright install chromium webkit`).
 
 ## Files
 
@@ -81,6 +88,7 @@ and set `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). Real iPhone Safar
 | `src/publiclog.ts` | Hides the website and business name in the public log. |
 | `src/contract.ts` | The limits and shapes the service expects. |
 | `src/live-iphone.ts`, `src/live-check.js`, `src/live-page.html` | The live iPhone check: the runner, what runs inside the page, and the fictional sample website. |
+| `src/phone-sizes.ts` | The phone sizes the live check runs on, in Safari's and Chrome's engines. |
 | `.github/workflows/check-box.yml` | The robot's run on GitHub. |
 | `.github/workflows/live-iphone.yml` | The live iPhone check's run on GitHub. |
 
