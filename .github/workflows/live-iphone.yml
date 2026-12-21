@@ -42,7 +42,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: live-iphone
+  group: live-iphone-trial2
   cancel-in-progress: false
 
 env:
