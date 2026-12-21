@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { PICTURE_MAX_BYTES, type DeviceResult } from './contract.ts';
+import { PICTURE_MAX_BYTES, realIphonesNotChecked, type DeviceResult } from './contract.ts';
 import { slug } from './devices.ts';
 import { hideCss, hideList, progressReporter } from './runner.ts';
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
@@ -263,15 +263,15 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
 
 /**
  * This stage couldn't run at all (no simulators, the engine unreachable, …). The other devices' results stay:
- * the job goes to review with one failed "Real iPhones" check, so it can't go live until it runs again. If the
- * engine won't take that (the website was never read), the job is marked as stopped with the problem.
+ * "Real iPhones" is sent as "couldn't check" (not a fail; Dec 21). If the engine won't take that (the website
+ * was never read), the job is marked as stopped with the problem.
  */
 export async function reportStageProblem(o: { engine: string; job: string; key: string; fetch?: typeof fetch }, problem: string): Promise<void> {
   const f = o.fetch ?? fetch;
   const url = `${o.engine.replace(/\/+$/, '')}/v1/design-jobs/${encodeURIComponent(o.job)}`;
   const headers = { Authorization: `Job ${o.key}`, 'Content-Type': 'application/json' };
   const detail = `The real-iPhone stage didn’t run: ${problem}`.slice(0, 500);
-  const check: DeviceResult = { device: 'Real iPhones', group: 'iPhone', browser: 'iPhone Safari', width: 1, height: 1, pass: false, checks: 1, failed: [{ name: 'the check finished', detail }] };
+  const check: DeviceResult = realIphonesNotChecked(detail);
   const res = await f(`${url}/results`, { method: 'POST', headers, body: JSON.stringify({ checks: [check], done: true }) }).catch(() => null);
   if (res?.ok) return;
   await f(`${url}/failed`, { method: 'POST', headers, body: JSON.stringify({ error: detail }) }).catch(() => null);

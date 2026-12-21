@@ -20,6 +20,10 @@ export interface DeviceResult {
   pass: boolean;
   checks: number;
   failed: { name: string; detail: string }[];
+  /** Checks the robot couldn't do (never a failure; `checks` counts only the ones that ran). */
+  unchecked?: { name: string; detail: string }[];
+  /** Problems the box as it is now has on this device too: notes, never a failure of the new design. */
+  already?: { name: string; detail: string }[];
   /** The start of this device's picture names ("galaxy-s24-chromium"). */
   picture?: string;
 }
@@ -56,4 +60,13 @@ export interface DesignSignals {
   /** Tablet-size screens (above phone mode, under 1200 px): the biggest over those read (December 5, request 13). */
   tablet?: { blocked: Corners; bottomBar: boolean; header: { fixedHeight: number; bottom: number } };
   phone: { blocked: Corners; bottomBar: boolean; otherChat: boolean };
+}
+
+/**
+ * The real-iPhone stage couldn't run (no Mac free on GitHub, out of time, no simulators): one "couldn't check" row,
+ * never a fail (owner, Dec 19 and Dec 21: no false fails). The engine's allPassed still needs the WebKit iPhones
+ * really checked, so a design never passes with no iPhone checked at all. A real iPhone failure stays a fail.
+ */
+export function realIphonesNotChecked(detail: string): DeviceResult {
+  return { device: 'Real iPhones', group: 'iPhone', browser: 'iPhone Safari', width: 1, height: 1, pass: true, checks: 0, failed: [], unchecked: [{ name: 'the check finished', detail: detail.slice(0, 500) }] };
 }

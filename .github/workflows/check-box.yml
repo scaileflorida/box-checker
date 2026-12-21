@@ -149,9 +149,9 @@ jobs:
           IPHONES: ${{ inputs.iphones }}
         run: npx tsx src/iphone.ts
 
-  # The Mac stage didn't report (cancelled, out of time): the job goes to review with a failed "Real iPhones"
-  # check, so it can't go live until it runs again. If the Mac stage did report, the job is finished, the
-  # engine says so, and this does nothing.
+  # The Mac stage didn't report (no Mac free on GitHub, cancelled, out of time): "Real iPhones" goes in as
+  # "couldn't check", never a fail (Dec 21; same row as realIphonesNotChecked in src/contract.ts). If the Mac
+  # stage did report, the job is finished, the engine says so, and this does nothing.
   finish:
     needs: [devices, iphone]
     if: always() && inputs.iphones != 'skip' && needs.devices.result == 'success' && needs.devices.outputs.stopped != 'true' && needs.iphone.result != 'success'
@@ -172,13 +172,13 @@ jobs:
         env:
           DESIGN_JOB: ${{ inputs.job }}
         run: npx tsx src/claim.ts --optional
-      - name: Send the job to review, blocked
+      - name: Send the job to review, Real iPhones not checked
         env:
           DESIGN_JOB: ${{ inputs.job }}
           RESULT: ${{ needs.iphone.result }}
         run: |
           [ -n "${DESIGN_JOB_KEY:-}" ] || exit 0
-          BODY="$(jq -n --arg d "The real-iPhone stage didn't finish on GitHub's Mac ($RESULT). Run the check again." \
-            '{checks:[{device:"Real iPhones",group:"iPhone",browser:"iPhone Safari",width:1,height:1,pass:false,checks:1,failed:[{name:"the check ran",detail:$d}]}],done:true}')"
+          BODY="$(jq -n --arg d "The real-iPhone stage didn't run on GitHub's Mac ($RESULT; usually no Mac free). Not a fail; run it again later to check real Safari." \
+            '{checks:[{device:"Real iPhones",group:"iPhone",browser:"iPhone Safari",width:1,height:1,pass:true,checks:0,failed:[],unchecked:[{name:"the check finished",detail:$d}]}],done:true}')"
           curl -sS -o /dev/null -X POST -H "Authorization: Job $DESIGN_JOB_KEY" -H 'Content-Type: application/json' \
             --data "$BODY" "$DESIGN_ENGINE/v1/design-jobs/$DESIGN_JOB/results" || true
