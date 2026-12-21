@@ -75,10 +75,15 @@ function sized(s: PhoneSize, browser: (engine: PhoneSize['engine']) => Promise<B
       // The page is waiting for this picture with the chat open: the moment to hide and show the browser's bars.
       if (name === 'open') {
         for (const [when, size] of [['hide', s.screen], ['show again', bars]] as const) {
-          await page.setViewportSize(size);
-          // Safari's engine can take a while to tell the page its new size: wait for it, then let the chat follow.
-          await page.waitForFunction((h) => Math.abs((window.visualViewport?.height ?? 0) - h) <= 1, size.height, { timeout: 10_000, polling: 100 })
-            .catch(() => { /* never arrived: fits() says so */ });
+          // Safari's engine on a server can miss a size change until the page is drawn or resized again. Real iPhones
+          // resize in many small steps, so nudge it by a pixel until the page has the new size. If it never does, fits() fails.
+          for (let tries = 0; tries < 8; tries++) {
+            if (tries) await page.setViewportSize({ width: size.width, height: size.height - 1 });
+            await page.setViewportSize(size);
+            if (await page.waitForFunction((h) => Math.abs((window.visualViewport?.height ?? 0) - h) <= 1, size.height, { timeout: 1_500, polling: 100 })
+              .then(() => true, () => false)) break;
+            await page.screenshot({ timeout: 20_000 }).catch(() => null);
+          }
           await page.waitForTimeout(500);
           extra.push({ name: `the chat still fits when the browser's bars ${when}`, ...(await page.evaluate(fits, size.height)) });
         }
