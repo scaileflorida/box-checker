@@ -76,6 +76,9 @@ function sized(s: PhoneSize, browser: (engine: PhoneSize['engine']) => Promise<B
       if (name === 'open') {
         for (const [when, size] of [['hide', s.screen], ['show again', bars]] as const) {
           await page.setViewportSize(size);
+          // Safari's engine can take a while to tell the page its new size: wait for it, then let the chat follow.
+          await page.waitForFunction((h) => Math.abs((window.visualViewport?.height ?? 0) - h) <= 1, size.height, { timeout: 10_000, polling: 100 })
+            .catch(() => { /* never arrived: fits() says so */ });
           await page.waitForTimeout(500);
           extra.push({ name: `the chat still fits when the browser's bars ${when}`, ...(await page.evaluate(fits, size.height)) });
         }
@@ -89,7 +92,7 @@ function sized(s: PhoneSize, browser: (engine: PhoneSize['engine']) => Promise<B
   };
 }
 
-/** Runs inside the page: the open chat fills the visible screen, with the message box on it. */
+/** Runs inside the page: the open chat fills the visible screen (an open folding phone: floats fully on it), message box included. */
 function fits(height: number): { pass: boolean; detail: string } {
   const root = document.querySelector('[data-front-desk-chat]')?.shadowRoot;
   const panel = root?.getElementById('fd-panel')?.getBoundingClientRect();
@@ -98,7 +101,11 @@ function fits(height: number): { pass: boolean; detail: string } {
   if (!panel || !input || !vv) return { pass: false, detail: 'no open chat' };
   // The new size has to have arrived, or this would pass without testing anything.
   const arrived = Math.abs(vv.height - height) <= 1;
-  const pass = arrived && Math.abs(panel.top - vv.offsetTop) <= 1 && Math.abs(panel.height - vv.height) <= 1
+  const full = window.matchMedia('(max-width: 480px), (max-height: 500px)').matches; // the same line as live-check.js
+  const placed = full
+    ? Math.abs(panel.top - vv.offsetTop) <= 1 && Math.abs(panel.height - vv.height) <= 1
+    : panel.top >= vv.offsetTop && panel.left >= 0 && panel.bottom <= vv.offsetTop + vv.height && panel.height >= 300;
+  const pass = arrived && placed
     && input.top >= 0 && input.bottom <= vv.offsetTop + vv.height + 1 && panel.right <= window.innerWidth + 1;
-  return { pass, detail: `chat ${Math.round(panel.top)} to ${Math.round(panel.bottom)}, message box to ${Math.round(input.bottom)}, visible ${Math.round(vv.height)} of ${height}` };
+  return { pass, detail: `chat ${Math.round(panel.top)} to ${Math.round(panel.bottom)}, message box to ${Math.round(input.bottom)}, visible ${Math.round(vv.height)} of ${height}${arrived ? '' : `, the new size never reached the page (window ${window.innerHeight})`}` };
 }

@@ -37,6 +37,10 @@
     var panel = root.getElementById('fd-panel'), input = root.getElementById('fd-input');
     ok('the chat opens', panel && !panel.hidden, panel ? 'hidden = ' + panel.hidden : 'no panel');
 
+    // Under 481 px wide the chat covers the screen. Wider (an open folding phone) it is a floating window by design
+    // (the engine's own SMALL rule, widget.ts): there it must be fully on screen, and the page stays usable behind it.
+    var full = matchMedia('(max-width: 480px), (max-height: 500px)').matches;
+
     // 1. iPhones zoom the whole page when a field's text is under 16px.
     var small = [];
     root.querySelectorAll('textarea, input[type=text], input[type=tel], input[type=email]').forEach(function (n) {
@@ -47,18 +51,20 @@
 
     // 4. Opening moves focus to the chat itself, not the message box (no keyboard over the greeting).
     var a = root.activeElement;
-    ok('opening puts focus on the chat, not the message box (no keyboard jumping up)', a === panel, a ? (a.id || a.className) : 'nothing focused');
+    if (full) ok('opening puts focus on the chat, not the message box (no keyboard jumping up)', a === panel, a ? (a.id || a.className) : 'nothing focused');
 
     // 3. The page behind is held where it was.
     var lock = document.documentElement.style.overflow;
-    ok('the page behind is held in place', lock === 'hidden' && Math.abs(window.scrollY - y0) <= 1, 'overflow "' + lock + '", scrolled ' + px(window.scrollY) + ' (was ' + px(y0) + ')');
+    ok(full ? 'the page behind is held in place' : 'the page behind stays usable and does not jump', lock === (full ? 'hidden' : '') && Math.abs(window.scrollY - y0) <= 1, 'overflow "' + lock + '", scrolled ' + px(window.scrollY) + ' (was ' + px(y0) + ')');
     var log = root.querySelector('.log');
     ok('swipes in the chat stop at the chat', log && getComputedStyle(log).overscrollBehaviorY === 'contain', log ? getComputedStyle(log).overscrollBehaviorY : 'no log');
 
     // 2. The chat fills the part of the screen Safari shows, so the keyboard can't cover the message box.
     var pr = panel.getBoundingClientRect(), ir = input.getBoundingClientRect();
-    ok('the chat fills the visible screen', vv && Math.abs(pr.top - vv.offsetTop) <= 1 && Math.abs(pr.height - vv.height) <= 1,
+    if (full) ok('the chat fills the visible screen', vv && Math.abs(pr.top - vv.offsetTop) <= 1 && Math.abs(pr.height - vv.height) <= 1,
       'chat top ' + px(pr.top) + ' height ' + px(pr.height) + '; visible top ' + px(vv.offsetTop) + ' height ' + px(vv.height));
+    else ok('the floating chat is fully on screen', vv && pr.top >= vv.offsetTop && pr.left >= 0 && pr.bottom <= vv.offsetTop + vv.height && pr.height >= 300,
+      'chat ' + px(pr.top) + ' to ' + px(pr.bottom) + ' of ' + px(vv.height) + ', left ' + px(pr.left));
     ok('the message box is fully on screen', ir.top >= 0 && ir.bottom <= vv.offsetTop + vv.height + 1, 'message box ' + px(ir.top) + ' to ' + px(ir.bottom) + ' of ' + px(vv.offsetTop + vv.height));
     ok('nothing sticks out sideways', document.documentElement.scrollWidth <= window.innerWidth + 1 && pr.right <= window.innerWidth + 1,
       'page ' + document.documentElement.scrollWidth + ', chat right edge ' + px(pr.right) + ', screen ' + window.innerWidth);
