@@ -17,7 +17,9 @@
   var COOKIE = /cookie|consent|gdpr|privacy choices|we use cookies/i;
 
   if (o.phase === 'close') {
-    var close = root && root.querySelector('.panel header button.ib:not([aria-controls])');
+    // The close X (class cx). Not "the first header button without aria-controls": with Home on, that is the
+    // back arrow, so the chat never closed and every device failed "the chat closes" (Dec 21). Same fix as live-check.js.
+    var close = root && root.querySelector('.panel header button.cx');
     if (close) close.click();
     await wait(700);
     var p2 = root && root.getElementById('fd-panel');
