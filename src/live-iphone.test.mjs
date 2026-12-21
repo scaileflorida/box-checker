@@ -17,6 +17,10 @@ test('no workflow asks for the Macs GitHub runs short of', () => {
   }
 });
 
+test('a check never waits behind another one', () => {
+  assert.doesNotMatch(code(live), /^\s*concurrency:/m);
+});
+
 test('every phone size we support is on the list', () => {
   const list = read('phone-sizes.ts');
   const has = (w, h) => assert.match(list, new RegExp(`\\(.*, ${w}, ${h},`), `${w}x${h}`);

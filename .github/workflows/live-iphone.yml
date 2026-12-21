@@ -41,9 +41,7 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: live-iphone-trial2
-  cancel-in-progress: false
+# No waiting line on purpose: runs share nothing, and one stuck waiting for a Mac must not hold up the next update.
 
 env:
   LIVE_ENGINE: ${{ inputs.engine }}
