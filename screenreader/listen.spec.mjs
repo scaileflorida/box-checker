@@ -70,7 +70,12 @@ async function walk(page, nvda, listen, scope) {
     if (!at || seen.includes(at.id)) { if (seen.length) break; continue; }
     seen.push(at.id);
     const word = (at.name.match(/[A-Za-z]{3,}/) || [''])[0].toLowerCase();
-    if (!at.name || !said || !said.toLowerCase().includes(word)) silent.push(`${at.name.slice(0, 50) || 'no name'} (heard: ${said.slice(0, 60)})`);
+    const named = (t) => t.toLowerCase().replace(/\s+/g, '').includes(word);
+    // On entering a new part of the page the log keeps only the first thing said ("main landmark"), so ask NVDA to
+    // read the item again, as a visitor would (Insert+Tab).
+    let again = '';
+    if (at.name && !named(said)) again = await listen(`Tab ${i + 1}, read again`, () => nvda.perform(nvda.keyboardCommands.reportCurrentFocus), 900);
+    if (!at.name || !(named(said) || named(again))) silent.push(`${at.name.slice(0, 50) || 'no name'} (heard: ${(again || said).slice(0, 60)})`);
     if (at.last) break; // one more Tab would leave the page for the browser's own buttons, and stay there
   }
   expect.soft(seen.length, 'the Tab key reaches the fields').toBeGreaterThan(1);
