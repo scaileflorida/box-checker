@@ -26,6 +26,7 @@ import { PICTURES_PER_JOB, PICTURE_MAX_BYTES, type DesignSignals, type DeviceRes
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
 import { declineCheck } from './decline.ts';
 import type { Designer, DesignerCall, DesignerPicture, SkillBundle } from './claude.ts';
+import { MOTION_JS, motionChecks, type Motion } from './motion.ts';
 import { BROWSER_LABEL, DEVICES, READ_ON, contextOptions, deviceLabel, slug, type BrowserName, type Device } from './devices.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -210,9 +211,9 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
 
     // A page of the website as one device, with the chat box already on it left out, and (with `box`) the
     // box being checked put on it, talking to the pretend engine.
-    const openPage = async (b: Any, name: BrowserName, device: Parameters<typeof contextOptions>[1], box: Any | null) => {
+    const openPage = async (b: Any, name: BrowserName, device: Parameters<typeof contextOptions>[1], box: Any | null, motion: 'reduce' | 'no-preference' = 'reduce') => {
       // "Reduce motion": websites that honour it skip their intro animations, so pictures aren't caught mid-way (blurred).
-      const ctx = await b.newContext({ ...contextOptions(o.pw, device, name), bypassCSP: true, serviceWorkers: 'block', reducedMotion: 'reduce' });
+      const ctx = await b.newContext({ ...contextOptions(o.pw, device, name), bypassCSP: true, serviceWorkers: 'block', reducedMotion: motion });
       await ctx.route((url: URL) => url.hostname === FAKE_HOST || /\/widget\.js$/.test(url.pathname) || url.href.startsWith(`${base}/v1/chat/`), async (route: Any) => {
         const url = new URL(route.request().url());
         if (url.hostname === FAKE_HOST) {
@@ -509,6 +510,18 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
             }
           } finally {
             await ctx.close();
+          }
+          // The one visit with normal motion (every other one asks for less): on the main computer, the chat still opens
+          // with its animation and the Home banner moves. A stumble here (a slow website) is no fail: nothing measured.
+          if (lead && used === 'chromium' && !opts.hasTouch && vp.width > 1024) {
+            const alive = await openPage(b, used, d, design.box, 'no-preference').catch(() => null);
+            if (alive) {
+              try {
+                if (await alive.page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false)) add(motionChecks((await alive.page.evaluate(MOTION_JS)) as Motion));
+              } catch { /* not measured */ } finally {
+                await alive.ctx.close().catch(() => {});
+              }
+            }
           }
           if (lead && !failed.length) {
             // The box as it is now, for the "before" pictures. Only pictures: a problem here is a note, never a failed device.
