@@ -7,6 +7,7 @@
 # How it gets in, with no password stored here: GitHub's short-lived signed ID for this run (src/exam-gate.ts).
 # This repository is public, so its logs are public: only counts and ids are printed, never a reply or a price.
 name: Answer exam
+run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || 'Answer exam' }}
 
 on:
   workflow_dispatch:
@@ -15,11 +16,16 @@ on:
         description: 'The service address to test (empty: the test address of the next version)'
         required: false
         default: ''
+      mode:
+        description: 'exam = the answer exam (before going live); compare = time and cost of the phone setups, changes nothing'
+        type: choice
+        options: [exam, compare]
+        default: exam
 
 permissions: {}
 
 concurrency:
-  group: bella-exam
+  group: bella-exam${{ inputs.mode == 'compare' && '-compare' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +44,14 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: The answer exam on the new version
+        if: inputs.mode != 'compare'
         env:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
         run: npx tsx src/exam-gate.ts
+      - name: Compare the phone setups
+        if: inputs.mode == 'compare'
+        env:
+          EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
+          EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+        run: npx tsx src/phone-compare.ts

@@ -12,11 +12,14 @@ import { fileURLToPath } from 'node:url';
 
 type Gate = { versionId?: string; expected?: string[]; businessId?: string; ok?: boolean; passed?: number; total?: number; newFailures?: string[]; skipped?: string; error?: string };
 const ADDRESS = /^https:\/\/[a-z0-9.-]+(:\d+)?$/i;
-const SAFE = /^[a-z0-9][a-z0-9:_-]{0,80}$/i;
+export const SAFE = /^[a-z0-9][a-z0-9:_-]{0,80}$/i;
 // A question's id, as the service writes it: price:<price id>:<kind>:<language> (<chat or phone>).
 const QUESTION = /^[a-z0-9][a-z0-9:_-]{0,80}( \((chat|phone|voice|sms)\))?$/i;
 
-export async function runGate(engine: string, audience: string, o: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; log?: (s: string) => void } = {}) {
+type Opts = { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; log?: (s: string) => void };
+
+/** Asks the service's exam address, with a fresh GitHub ID each time. Shared with src/phone-compare.ts. */
+export function asker(engine: string, audience: string, o: Opts = {}) {
   const env = o.env ?? process.env;
   const f = o.fetch ?? fetch;
   const log = o.log ?? console.log;
@@ -35,11 +38,16 @@ export async function runGate(engine: string, audience: string, o: { env?: NodeJ
     if (env.GITHUB_ACTIONS === 'true') log(`::add-mask::${v}`);
     return v;
   };
-  const ask = async (body: Record<string, string>) => {
+  return async <T = Gate>(body: Record<string, unknown>) => {
     const res = await f(`${base}/v1/exam/gate`, { method: 'POST', headers: { Authorization: `Bearer ${await id()}`, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
-    const out = (await res.json().catch(() => ({}))) as Gate;
+    const out = (await res.json().catch(() => ({}))) as T;
     return { status: res.status, out };
   };
+}
+
+export async function runGate(engine: string, audience: string, o: Opts = {}) {
+  const log = o.log ?? console.log;
+  const ask = asker(engine, audience, o);
 
   const list = await ask({});
   if (list.status !== 200 || !Array.isArray(list.out.expected)) throw new Error(`The service answered ${list.status} to the list.`);
