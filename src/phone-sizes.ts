@@ -91,15 +91,8 @@ function sized(s: PhoneSize, browser: (engine: PhoneSize['engine']) => Promise<B
             await draw();
             await page.setViewportSize(size);
           }
-          // The page can already read its new size before Safari's engine sends it the resize event, because that waits
-          // for the next drawing. Draw the page until the chat has followed. A chat that never follows still fails.
-          let result = await page.evaluate(fits, size.height);
-          for (let tries = 0; tries < 6 && !result.pass; tries++) {
-            await page.screenshot({ timeout: 20_000 }).catch(() => null);
-            await page.waitForTimeout(500);
-            result = await page.evaluate(fits, size.height);
-          }
-          extra.push({ name: `the chat still fits when the browser's bars ${when}`, ...result });
+          await page.waitForTimeout(500);
+          extra.push({ name: `the chat still fits when the browser's bars ${when}`, ...(await page.evaluate(fits, size.height)) });
         }
       }
       return png;
