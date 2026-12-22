@@ -39,3 +39,17 @@ test('the verdict', () => {
   assert.notEqual(verdict('success', 'failed'), 0, 'a real iPhone failure stops it');
   for (const s of ['failure', 'cancelled', 'skipped']) assert.notEqual(verdict(s, 'passed'), 0, `sizes ${s}`);
 });
+
+// Guard (Dec 22): runs of the same code disagreed, because the check read the page before the phone was ready.
+test('the check waits for the phone before it judges the chat box', () => {
+  const page = read('live-check.js');
+  assert.doesNotMatch(page, /scrollTo\(0, 600\);\s*await wait\(\d+\);\s*var y0/, 'no fixed wait before reading the scroll position');
+  assert.match(page, /if \(still < 3\) throw/);
+  const sizes = read('phone-sizes.ts');
+  assert.match(sizes, /waitForFunction\(told,/, 'waits until the browser told the page about its new size');
+});
+
+// Guard (Dec 22): a run started without a key failed at once, with nothing checked.
+test('a run started without a chat key still has one', () => {
+  assert.match(readFileSync(new URL('../.github/workflows/live-iphone.yml', import.meta.url), 'utf8'), /LIVE_CHAT_KEY: .*\|\| 'pk_[A-Za-z0-9_]{8,80}' \}\}/);
+});

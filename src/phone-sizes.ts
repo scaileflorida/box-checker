@@ -74,15 +74,22 @@ function sized(s: PhoneSize, browser: (engine: PhoneSize['engine']) => Promise<B
       const png = await page.screenshot({ timeout: 20_000 }).catch(() => null);
       // The page is waiting for this picture with the chat open: the moment to hide and show the browser's bars.
       if (name === 'open') {
+        await page.evaluate(listen);
         for (const [when, size] of [['hide', s.screen], ['show again', bars]] as const) {
-          // Safari's engine on a server can miss a size change until the page is drawn or resized again. Real iPhones
-          // resize in many small steps, so nudge it by a pixel until the page has the new size. If it never does, fits() fails.
+          // Safari's engine on a server can miss a size change, or know the new size but not tell the page (its "resize"
+          // event waits until the page is drawn again), which no chat box can follow. So nudge it by a pixel and draw it
+          // until the page has been told. Then the chat has to fit; if the page is never told, fits() fails.
+          const open = page; // for the two helpers below
+          const draw = () => open.screenshot({ timeout: 20_000 }).catch(() => null);
+          const knows = () => open.waitForFunction(told, size.height, { timeout: 1_500, polling: 100 }).then(() => true, () => false);
+          await page.setViewportSize(size);
           for (let tries = 0; tries < 8; tries++) {
-            if (tries) await page.setViewportSize({ width: size.width, height: size.height - 1 });
+            if (await knows()) break;
+            await draw();
+            if (await knows()) break;
+            await page.setViewportSize({ width: size.width, height: size.height - 1 });
+            await draw();
             await page.setViewportSize(size);
-            if (await page.waitForFunction((h) => Math.abs((window.visualViewport?.height ?? 0) - h) <= 1, size.height, { timeout: 1_500, polling: 100 })
-              .then(() => true, () => false)) break;
-            await page.screenshot({ timeout: 20_000 }).catch(() => null);
           }
           // The page can already read its new size before Safari's engine sends it the resize event, because that waits
           // for the next drawing. Draw the page until the chat has followed. A chat that never follows still fails.
@@ -104,6 +111,16 @@ function sized(s: PhoneSize, browser: (engine: PhoneSize['engine']) => Promise<B
   };
 }
 
+type Told = { toldHeight?: number };
+/** Runs inside the page: notes the last visible height the browser told the page about. */
+function listen(): void {
+  window.visualViewport?.addEventListener('resize', () => { (window as Told).toldHeight = window.visualViewport!.height; });
+}
+/** Runs inside the page: has the browser told the page about this height? */
+function told(height: number): boolean {
+  return Math.abs(((window as Told).toldHeight ?? 0) - height) < 1 && Math.abs((window.visualViewport?.height ?? 0) - height) < 1;
+}
+
 /** Runs inside the page: the open chat fills the visible screen (an open folding phone: floats fully on it), message box included. */
 function fits(height: number): { pass: boolean; detail: string } {
   const root = document.querySelector('[data-front-desk-chat]')?.shadowRoot;
@@ -112,7 +129,7 @@ function fits(height: number): { pass: boolean; detail: string } {
   const vv = window.visualViewport;
   if (!panel || !input || !vv) return { pass: false, detail: 'no open chat' };
   // The new size has to have arrived, or this would pass without testing anything.
-  const arrived = Math.abs(vv.height - height) <= 1;
+  const arrived = Math.abs(vv.height - height) <= 1 && Math.abs(((window as { toldHeight?: number }).toldHeight ?? 0) - height) <= 1;
   const full = window.matchMedia('(max-width: 480px), (max-height: 500px)').matches; // the same line as live-check.js
   const placed = full
     ? Math.abs(panel.top - vv.offsetTop) <= 1 && Math.abs(panel.height - vv.height) <= 1

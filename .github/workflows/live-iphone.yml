@@ -19,7 +19,7 @@
 # Pictures: the run's "live-iphone-shots" downloads. Free: this repository is public.
 #
 # What it needs: the public key of an Example test box whose allowed websites include 127.0.0.1:8765, as the
-# repository secret LIVE_CHAT_KEY or the chat_key box when it starts. No password or private key: a chat box key is
+# chat_key box when it starts, the secret LIVE_CHAT_KEY, or else the one below (Example Cool Air). No password or private key: a chat box key is
 # already public in the page of any website that shows the box.
 name: Live iPhone check
 
@@ -31,7 +31,7 @@ on:
         required: false
         default: ''
       chat_key:
-        description: 'The Example test box public key (empty: the LIVE_CHAT_KEY secret)'
+        description: 'The Example test box public key (empty: Example Cool Air)'
         required: false
         default: ''
       iphones:
@@ -45,7 +45,7 @@ permissions: {}
 
 env:
   LIVE_ENGINE: ${{ inputs.engine }}
-  LIVE_CHAT_KEY: ${{ inputs.chat_key || secrets.LIVE_CHAT_KEY }}
+  LIVE_CHAT_KEY: ${{ inputs.chat_key || secrets.LIVE_CHAT_KEY || 'pk_fe019ca47e645e8a2c06cc81' }}
   DESIGN_PUBLIC_LOG: '1'
 
 jobs:
