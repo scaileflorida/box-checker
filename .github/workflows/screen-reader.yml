@@ -1,0 +1,38 @@
+# A real screen reader (NVDA, on GitHub's free Windows machines) on our quote form, our booking form and the chat box.
+# By hand, after a change to one of them ("Run workflow"). Nothing is sent: answers are played back
+# (screenreader/listen.spec.mjs). The log shows, line by line, what a blind visitor hears.
+name: Screen reader check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['screenreader/**', '.github/workflows/screen-reader.yml']
+
+permissions: {}
+
+jobs:
+  nvda:
+    name: What NVDA says
+    runs-on: windows-2025
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: screenreader
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install chromium
+      - name: Set up the screen reader
+        run: |
+          npx @guidepup/setup setup --ci
+          npx @guidepup/setup install nvda
+      - name: Listen
+        run: npx playwright test

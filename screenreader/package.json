@@ -1,0 +1,12 @@
+{
+  "name": "box-checker-screenreader",
+  "private": true,
+  "description": "The screen reader check. Kept apart so the other checks never install its packages.",
+  "type": "module",
+  "dependencies": {
+    "@guidepup/guidepup": "0.40.0",
+    "@guidepup/playwright": "0.21.0",
+    "@guidepup/setup": "0.29.3",
+    "@playwright/test": "1.63.0"
+  }
+}
