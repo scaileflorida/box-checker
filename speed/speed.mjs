@@ -2,12 +2,12 @@
 // phone and as a computer, with Lighthouse, the tool behind Google's page speed scores, and compares.
 // Too slow = the run fails, so that version doesn't go live. The limits are in rules.mjs. It never sends a message.
 // By hand: cd speed && npm ci && LIVE_CHAT_KEY=<an Example test box's public key> node speed.mjs
-// Settings: LIVE_ENGINE and LIVE_CHAT_KEY, as in src/live-iphone.ts. SPEED_RUNS: runs per page (3).
+// Settings: LIVE_ENGINE and LIVE_CHAT_KEY, as in src/live-iphone.ts. SPEED_RUNS: runs per page (3; 6 more when a limit is passed).
 import { createServer } from 'node:http';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { launch } from 'chrome-launcher';
 import lighthouse, { desktopConfig } from 'lighthouse';
-import { judge, together } from './rules.mjs';
+import { decide } from './rules.mjs';
 
 const engine = (process.env.LIVE_ENGINE || 'https://scaile-engine.scaileflorida.workers.dev').replace(/\/+$/, '');
 if (!/^https:\/\/[a-z0-9-]+\.scaileflorida\.workers\.dev$/.test(engine)) throw new Error('LIVE_ENGINE must be https://<name>.scaileflorida.workers.dev');
@@ -56,12 +56,10 @@ const steady = (...a) => measure(...a).catch(() => measure(...a));
 const lines = ['## Chat box speed: the same page with and without it', ''];
 let failed = 0;
 for (const [device, config] of [['phone', undefined], ['computer', desktopConfig]]) {
-  const runs = { without: [], box: [] };
-  // Taking turns, so a busy moment on this computer hits both pages.
-  for (let i = 0; i < RUNS; i++) for (const p of ['without', 'box']) runs[p].push(await steady(`/${p}`, config));
-  const [without, box] = [together(runs.without), together(runs.box)];
+  const { without, box, checks, runs } = await decide((p) => steady(`/${p}`, config), RUNS);
+  if (runs > RUNS) console.log(`${device}: over a limit at first, so measured ${runs} times each; all runs decide`);
   lines.push(`### On a ${device}: ${without.score.toFixed(0)} without, ${box.score.toFixed(0)} with`, '', '| Check | Result | Detail |', '|---|---|---|');
-  for (const c of judge(without, box)) {
+  for (const c of checks) {
     if (!c.pass) { failed++; console.log(`::error title=Chat box speed (${device})::${c.name}: ${c.detail}`); }
     console.log(`${c.pass ? 'passed' : 'FAILED'}  ${device}: ${c.name} (${c.detail})`);
     lines.push(`| ${c.name} | ${c.pass ? 'passed' : 'FAILED'} | ${c.detail} |`);

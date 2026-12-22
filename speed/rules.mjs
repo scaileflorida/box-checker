@@ -29,3 +29,18 @@ export function judge(without, box) {
     { name: 'the page never waits for the chat box', pass: !box.holdsPage, detail: box.holdsPage ? 'it holds the page back' : 'it loads after the page' },
   ];
 }
+
+/** Three runs each can be off by more than the limit on a busy computer (Dec 22: 110 ms, while the page without the
+ * box swung by hundreds). So a fail is measured again, and all runs together decide, the first ones included: a
+ * version that really is slower still fails. `measure(path)` gives one run. */
+export async function decide(measure, runs = 3, more = 6) {
+  const all = { without: [], box: [] };
+  const go = async (n) => {
+    // Taking turns, so a busy moment on this computer hits both pages.
+    for (let i = 0; i < n; i++) for (const p of ['without', 'box']) all[p].push(await measure(p));
+    const [without, box] = [together(all.without), together(all.box)];
+    return { without, box, checks: judge(without, box), runs: all.box.length };
+  };
+  const first = await go(runs);
+  return first.checks.every((c) => c.pass) ? first : go(more);
+}
