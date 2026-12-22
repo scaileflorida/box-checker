@@ -1,6 +1,8 @@
 // The design job's checks on one device, inside the client's website, with the new design on it (the custom
 // design add-on, stage 3). runner.ts calls it twice: { phase: 'open' } checks the bubble and
-// opens the chat (then the runner takes the "chat open" picture), { phase: 'close' } closes it again.
+// opens the chat (then the runner takes the "chat open" picture), { phase: 'close' } closes it again. Then, on a
+// website with a cookie notice, { phase: 'decline' } presses its "decline" and { phase: 'declined' } looks for the
+// bubble again (decline.ts): a cookie tool must not hide the chat box (Dec 21).
 // Plain JavaScript that every browser runs as it is. Each check: { name, pass, detail }.
 (async function (o) {
   var R = [];
@@ -25,6 +27,56 @@
     var p2 = root && root.getElementById('fd-panel');
     ok('the chat closes', p2 && p2.hidden, p2 ? 'hidden = ' + p2.hidden : 'no chat');
     ok('the page scrolls again after closing', document.documentElement.style.overflow === '', 'overflow "' + document.documentElement.style.overflow + '"');
+    return R;
+  }
+
+  if (o.phase === 'decline') {
+    // Returns what it pressed ({ pressed }), or null: no notice, or no "decline" on it. Never a check by itself.
+    // Whole-label words only, so "Manage" or a link to the cookie policy is never pressed. EN and ES.
+    var NO = /^(no,? thanks|no,? gracias|no|(decline|reject|refuse|deny|disagree|opt out|rechazar|rechazo|denegar|declinar)( (all|todo|todas|todos|optional|non-?essential|opcionales))?( ?(cookies|las cookies))?|(i )?do not (accept|consent|agree)|(rechazar|no aceptar) .{0,20}|(use |accept |allow |usar |aceptar |permitir )?(only )?(solo |sólo )?(las )?(strictly )?(necessary|essential|required|necesarias|esenciales)( cookies)?( only)?|(solo|sólo|only) .{0,24}(necessary|essential|required|necesarias|esenciales)( cookies)?|continue without (accepting|agreeing|consent)|continuar sin aceptar)$/i;
+    var buttons = [];
+    var walk = function (top, inNotice) {
+      var els = top.querySelectorAll('*');
+      for (var a = 0; a < els.length && a < 8000; a++) {
+        var el = els[a]; if (ours(el)) continue;
+        // Some cookie tools draw themselves inside an open shadow root (Usercentrics).
+        if (el.shadowRoot) walk(el.shadowRoot, inNotice || COOKIE.test(el.id + ' ' + el.tagName + ' ' + (el.shadowRoot.textContent || '').slice(0, 3000)));
+        if (!el.matches('button, [role=button], input[type=button], input[type=submit], a')) continue;
+        var href = el.tagName === 'A' ? el.getAttribute('href') : null;
+        if (href && !/^(#|javascript:)/i.test(href)) continue;
+        var words = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').replace(/[.!×✕]+$/, '').trim();
+        if (!NO.test(words)) continue;
+        var bx = el.getBoundingClientRect(), cs = getComputedStyle(el);
+        if (!bx.width || !bx.height || cs.visibility === 'hidden' || bx.bottom <= 0 || bx.top >= H || bx.right <= 0 || bx.left >= W) continue;
+        var found = inNotice;
+        for (var up = el.parentElement; up && up !== document.body && !found; up = up.parentElement) {
+          var us = getComputedStyle(up);
+          if (us.position !== 'fixed' && us.position !== 'sticky' && us.position !== 'absolute' && up.getAttribute('role') !== 'dialog' && up.tagName !== 'DIALOG') continue;
+          if (COOKIE.test((up.innerText || '').slice(0, 1500))) found = true;
+        }
+        if (found) buttons.push([el, words]);
+      }
+    };
+    walk(document, false);
+    if (!buttons.length) return null;
+    buttons[0][0].click();
+    return { pressed: buttons[0][1].slice(0, 40) };
+  }
+
+  if (o.phase === 'declined') {
+    // The same bubble a visitor needs, after "decline": there, visible, on the screen and with nothing over it.
+    var after = 'after pressing "' + o.pressed + '" on the website’s cookie notice, ', shown = false, why = 'the chat bubble is gone. The website’s cookie tool is blocking the chat box: a new design can’t fix this, the website’s cookie setting can';
+    if (bubble) {
+      var ar = bubble.getBoundingClientRect(), hs = getComputedStyle(host), as = getComputedStyle(bubble);
+      if (!ar.width || !ar.height || hs.display === 'none' || hs.visibility === 'hidden' || as.visibility === 'hidden' || parseFloat(hs.opacity) < 0.1) why = 'the chat bubble is there but hidden';
+      else if (ar.left < -1 || ar.top < -1 || ar.right > W + 1 || ar.bottom > H + 1) why = 'the bubble is off the screen, at ' + box(ar);
+      else {
+        var over = document.elementFromPoint((ar.left + ar.right) / 2, (ar.top + ar.bottom) / 2);
+        if (over && !ours(over)) why = 'the bubble is covered by ' + what(over);
+        else { shown = true; why = 'the bubble still shows'; }
+      }
+    }
+    ok('the chat box still shows after declining cookies', shown, after + why);
     return R;
   }
 

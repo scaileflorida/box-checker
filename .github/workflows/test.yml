@@ -1,4 +1,4 @@
-# On every change to main: the robot's code must still type-check. Nothing online, no keys.
+# On every change to main: the robot's code must still type-check and pass its tests. No keys.
 name: Test
 on:
   push:
@@ -18,4 +18,6 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
+      # The cookie notice test opens its own small pages in a real browser.
+      - run: npx playwright install --with-deps chromium
       - run: npm test

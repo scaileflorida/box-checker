@@ -9,6 +9,7 @@ For each screen it opens the website with the new design and checks that:
 - the chat opens, fits on the screen, and its message box is visible;
 - text fields are big enough that phones don't zoom in;
 - nothing sticks out sideways, and the page scrolls again after the chat closes;
+- the chat bubble still shows after a visitor declines the website's cookies (when it has a cookie notice);
 - it is readable and usable for everyone (automatic accessibility checks, axe-core, WCAG 2.2 AA);
 - the chat box shows no errors.
 
@@ -84,6 +85,7 @@ with `LIVE_PHONES=sizes` (needs `npx playwright install chromium webkit`).
 | `designer/package.json`, `designer/package-lock.json` | The `claude` command's exact version, with a sha512 fingerprint for every download. |
 | `src/devices.ts` | The list of screens. |
 | `src/check.js`, `src/signals.js` | What runs inside the page: the checks, and reading the website's look. |
+| `src/decline.ts` | Declines the website's cookies, then looks for the chat bubble again. |
 | `src/iphone.ts`, `src/safari-stage.ts`, `src/simulator.ts` | Real iPhone Safari on a Mac. |
 | `src/publiclog.ts` | Hides the website and business name in the public log. |
 | `src/contract.ts` | The limits and shapes the service expects. |

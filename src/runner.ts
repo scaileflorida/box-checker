@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PICTURES_PER_JOB, PICTURE_MAX_BYTES, type DesignSignals, type DeviceResult, type RunnerProgress } from './contract.ts';
 import { PUBLIC_LOG, hide, redact } from './publiclog.ts';
+import { declineCheck } from './decline.ts';
 import type { Designer, DesignerCall, DesignerPicture, SkillBundle } from './claude.ts';
 import { BROWSER_LABEL, DEVICES, READ_ON, contextOptions, deviceLabel, slug, type BrowserName, type Device } from './devices.ts';
 
@@ -64,6 +65,9 @@ const INJECT = `(function () {
     var s = document.createElement('script');
     s.src = ${JSON.stringify(`${FAKE}/widget.js`)}; s.async = true;
     s.setAttribute('data-key', ${JSON.stringify(KEY)}); s.setAttribute('data-design-check', '');
+    // The same marks the dashboard's line carries (the engine's consent.ts CONSENT_MARKS), so cookie tools let it run.
+    s.setAttribute('data-cookieconsent', 'ignore'); s.setAttribute('data-ot-ignore', ''); s.setAttribute('data-uc-allowed', 'true');
+    s.setAttribute('data-categories', 'essential'); s.setAttribute('data-cmp-ab', '1');
     (document.body || document.documentElement).appendChild(s);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
@@ -273,6 +277,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
             await settle(page);
             pictures.push({ file: `${pic}-after-open.png`, data: await shot(page), kind: kind === 'failed' ? 'failed' : 'open', ...meta });
             add((await page.evaluate(`(${CHECK_JS})({ "phase": "close" })`)) as Check[]);
+            add(await declineCheck(page, CHECK_JS, BOX_SHOWS));
             add([{ name: 'no errors from the chat box', pass: errors.length === 0, detail: errors.join(' | ') || 'none' }]);
           }
         } finally {
@@ -499,6 +504,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
               await settle(page);
               mine.push({ name: `${pic}-after-open`, data: await shot(page) });
               add((await page.evaluate(`(${CHECK_JS})({ "phase": "close" })`)) as Check[]);
+              add(await declineCheck(page, CHECK_JS, BOX_SHOWS));
               add([{ name: 'no errors from the chat box', pass: errors.length === 0, detail: errors.join(' | ') || 'none' }]);
             }
           } finally {

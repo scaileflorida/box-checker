@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test src/close-button.test.mjs src/stage-not-checked.test.mjs src/live-iphone.test.mjs"
+    "test": "node --test src/close-button.test.mjs src/stage-not-checked.test.mjs src/live-iphone.test.mjs src/decline.test.mjs"
   },
   "dependencies": {
     "axe-core": "4.14.1",
