@@ -13,9 +13,13 @@ permissions: {}
 
 jobs:
   nvda:
-    name: What NVDA says
+    name: What NVDA says (${{ matrix.part }})
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [quote, booking, chat]
     permissions:
       contents: read
     defaults:
@@ -35,4 +39,4 @@ jobs:
           npx @guidepup/setup setup --ci
           npx @guidepup/setup install nvda
       - name: Listen
-        run: npx playwright test
+        run: npx playwright test -g ${{ matrix.part }}

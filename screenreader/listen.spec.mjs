@@ -53,8 +53,8 @@ const hear = (nvda, title) => async (what, act, ms = 1200) => {
 /** Moves through this step with the real Tab key, the way a blind visitor does, and checks each stop is read by its
  * own name. (Focus moved by a script is never spoken into the log, so only real key presses count.) */
 async function walk(page, nvda, listen, scope) {
-  const first = page.locator(`${scope} :is(input,select,textarea,button,a[href]):visible:not([tabindex="-1"]):not([disabled])`).first();
-  await first.focus();
+  const stops = page.locator(`${scope} :is(input,select,textarea,button,a[href]):visible:not([tabindex="-1"]):not([disabled])`);
+  await stops.first().focus();
   await nvda.press('Shift+Tab');
   const silent = [], seen = [];
   for (let i = 0; i < 24; i++) {
@@ -64,12 +64,14 @@ async function walk(page, nvda, listen, scope) {
       while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
       if (!e || !e.closest(sel)) return null;
       window.__n ||= new Map(); if (!window.__n.has(e)) window.__n.set(e, window.__n.size);
-      return { id: window.__n.get(e), name: (e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || '').replace(/\s+/g, ' ').trim() };
+      const all = [...e.closest(sel).querySelectorAll('input,select,textarea,button,a[href]')].filter((x) => x.checkVisibility() && x.tabIndex >= 0 && !x.disabled);
+      return { id: window.__n.get(e), last: e === all.at(-1), name: (e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || '').replace(/\s+/g, ' ').trim() };
     }, scope);
     if (!at || seen.includes(at.id)) { if (seen.length) break; continue; }
     seen.push(at.id);
     const word = (at.name.match(/[A-Za-z]{3,}/) || [''])[0].toLowerCase();
     if (!at.name || !said || !said.toLowerCase().includes(word)) silent.push(`${at.name.slice(0, 50) || 'no name'} (heard: ${said.slice(0, 60)})`);
+    if (at.last) break; // one more Tab would leave the page for the browser's own buttons, and stay there
   }
   expect.soft(seen.length, 'the Tab key reaches the fields').toBeGreaterThan(1);
   expect.soft(silent, 'read without their name').toEqual([]);
