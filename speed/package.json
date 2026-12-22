@@ -1,0 +1,10 @@
+{
+  "name": "box-checker-speed",
+  "private": true,
+  "description": "The chat box speed check. Kept apart so the other checks never install its packages.",
+  "type": "module",
+  "dependencies": {
+    "chrome-launcher": "1.2.3",
+    "lighthouse": "13.9.1"
+  }
+}

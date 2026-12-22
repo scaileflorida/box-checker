@@ -4,13 +4,15 @@
 # version first gets a test address (https://check-scaile-engine.scaileflorida.workers.dev), this runs against it,
 # and only if this run passes does the version go live. One answer to read: the run passed or it didn't.
 #
-# Three jobs:
+# Four jobs:
 #   sizes    Our own check. Every iPhone size from the X to today in Safari's engine, and every Android size from
 #            2017 to today in Chrome's (src/phone-sizes.ts). On Linux, which GitHub is never short of. Must pass.
+#   speed    The same page with and without the chat box, as a phone and a computer, with the tool behind Google's page
+#            speed scores (speed/). Slower than the limits in speed/rules.mjs, or a page that jumps, fails. Must pass.
 #   iphone   Real iPhone Safari (Apple's iOS Simulator) on the smallest and largest iPhone, on GitHub's Intel Macs.
 #            Dec 21: GitHub ran short of its newer Macs ("macos-latest", arm64) and nine checks in a row never
 #            started; Intel Macs started in seconds. Don't go back to macos-latest.
-#   verdict  The answer. A failed check on either fails the run. No Mac free is only a note: it never holds up a
+#   verdict  The answer. A failed check on any of them fails the run. No Mac free is only a note: it never holds up a
 #            version, because it says nothing about the chat box.
 #
 # What each does (src/live-iphone.ts): serves a fictional sample website (Example Plumbing, src/live-page.html) with
@@ -78,6 +80,26 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  speed:
+    name: Page speed with and without it
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: speed
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: The page's speed, with and without the chat box
+        run: node speed.mjs
+
   iphone:
     name: Real iPhone Safari
     runs-on: macos-26-intel
@@ -111,7 +133,7 @@ jobs:
 
   verdict:
     name: Safe to go live?
-    needs: [sizes, iphone]
+    needs: [sizes, speed, iphone]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -119,13 +141,15 @@ jobs:
       - name: The answer
         env:
           SIZES: ${{ needs.sizes.result }}
+          SPEED: ${{ needs.speed.result }}
           IPHONE: ${{ needs.iphone.outputs.verdict }}
         run: |
           say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           if [ "$SIZES" != success ]; then say "No: the check on every phone size didn't pass."; exit 1; fi
+          if [ "$SPEED" != success ]; then say "No: the page speed check didn't pass."; exit 1; fi
           case "$IPHONE" in
-            passed) say "Yes: every phone size passed, and so did real iPhone Safari." ;;
+            passed) say "Yes: every phone size and the page speed passed, and so did real iPhone Safari." ;;
             failed) say "No: real iPhone Safari failed a check."; exit 1 ;;
-            *) say "Yes: every phone size passed. Real iPhone Safari wasn't checked this time (no Mac answered)."
+            *) say "Yes: every phone size and the page speed passed. Real iPhone Safari wasn't checked this time (no Mac answered)."
                echo "::warning title=Real iPhone Safari not checked::No Mac answered this time. If this keeps happening, look at the runner name in live-iphone.yml." ;;
           esac

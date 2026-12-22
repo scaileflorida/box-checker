@@ -29,8 +29,8 @@ test('every phone size we support is on the list', () => {
 
 // Runs the verdict job's own script, so the rule itself is tested, not its wording.
 const script = live.slice(live.lastIndexOf('run: |') + 6).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n');
-const verdict = (SIZES, IPHONE) =>
-  spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: '/dev/null', SIZES, IPHONE } }).status;
+const verdict = (SIZES, IPHONE, SPEED = 'success') =>
+  spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: '/dev/null', SIZES, IPHONE, SPEED } }).status;
 
 test('the verdict', () => {
   assert.equal(verdict('success', 'passed'), 0);
@@ -38,6 +38,7 @@ test('the verdict', () => {
   assert.equal(verdict('success', 'not-checked'), 0);
   assert.notEqual(verdict('success', 'failed'), 0, 'a real iPhone failure stops it');
   for (const s of ['failure', 'cancelled', 'skipped']) assert.notEqual(verdict(s, 'passed'), 0, `sizes ${s}`);
+  for (const s of ['failure', 'cancelled', 'skipped', '']) assert.notEqual(verdict('success', 'passed', s), 0, `speed ${s}`);
 });
 
 // Guard (Dec 22): runs of the same code disagreed, because the check read the page before the phone was ready.
