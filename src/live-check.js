@@ -27,10 +27,16 @@
     ok('Safari reports a touch screen', matchMedia('(pointer: coarse)').matches, 'pointer: coarse = ' + matchMedia('(pointer: coarse)').matches);
 
     document.body.style.minHeight = '3000px';
-    window.scrollTo(0, 600);
-    await wait(400);
-    var y0 = window.scrollY;
+    // A slow Mac can take a while to scroll: on Dec 21 the position was read too early (0), and the two checks on the
+    // page behind failed for nothing. So wait until the page is there and stays there.
+    var y0 = -1;
+    for (var t = 0, still = 0; t < 100 && still < 3; t++) {
+      if (Math.abs(window.scrollY - 600) > 1) { still = 0; window.scrollTo(0, 600); } else still++;
+      await wait(200);
+    }
+    if (still < 3) throw new Error('the sample page never scrolled (at ' + px(window.scrollY) + ')');
     await post('/shot?name=closed');
+    y0 = window.scrollY;
 
     bubble.click();
     await wait(1200);
