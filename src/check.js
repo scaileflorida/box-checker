@@ -166,7 +166,8 @@
     var res = await window.axe.run({ include: [['[data-front-desk-chat]']] }, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } });
     ok('readable and usable for everyone (axe-core, WCAG 2.2 AA)', res.violations.length === 0, res.violations.map(function (v) { return v.id + ' (' + v.nodes.length + ')'; }).join(', ') || 'no problems');
   } else {
-    ok('readable and usable for everyone (axe-core, WCAG 2.2 AA)', false, 'axe-core did not load on this website');
+    // Not measured, so not a fail (owner, December 19: no false fails): the review shows it as "couldn't check".
+    R.push({ name: 'readable and usable for everyone (axe-core, WCAG 2.2 AA)', pass: true, detail: 'axe-core did not load on this website', unchecked: true });
   }
   return R;
 })

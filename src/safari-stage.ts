@@ -23,7 +23,7 @@ const KEY = 'pk_design_check';
 /** What iPhone Safari calls itself, so websites send the page they send to phones. */
 export const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
-type Check = { name: string; pass: boolean; detail: string };
+type Check = { name: string; pass: boolean; detail: string; unchecked?: boolean };
 interface Report { checks: Check[]; width: number; height: number; userAgent: string }
 
 /** One phone this stage checks on. */
@@ -205,11 +205,15 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
     for (const [i, phone] of o.phones.entries()) {
       progress.set({ stage: 'iphone', now: [phone.name], done: i, total: o.phones.length }, true);
       const picture = `${slug(phone.name)}-iphone-safari`;
+      // A check the phone couldn't do (`unchecked`) is never a fail, and `checks` counts only the ones that ran.
       const result = (checks: Check[], width = 0, height = 0): DeviceResult => {
-        const failed = checks.filter((c) => !c.pass).map((c) => ({ name: c.name.slice(0, 200), detail: c.detail.slice(0, 500) }));
-        return { device: phone.name.slice(0, 80), group: 'iPhone', browser: phone.browser.slice(0, 40), width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)), pass: failed.length === 0, checks: checks.length, failed: failed.slice(0, 40), picture };
+        const cut = (c: Check) => ({ name: c.name.slice(0, 200), detail: c.detail.slice(0, 500) });
+        const ran = checks.filter((c) => !c.unchecked);
+        const failed = ran.filter((c) => !c.pass).map(cut);
+        const unchecked = checks.filter((c) => c.unchecked).map(cut);
+        return { device: phone.name.slice(0, 80), group: 'iPhone', browser: phone.browser.slice(0, 40), width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)), pass: failed.length === 0, checks: ran.length, failed: failed.slice(0, 40), ...(unchecked.length ? { unchecked: unchecked.slice(0, 40) } : {}), picture };
       };
-      if (!page) { results.push(result([{ name: 'the check finished', pass: false, detail: pageProblem }])); continue; }
+      if (!page) { results.push(result([{ name: 'the check finished', pass: true, unchecked: true, detail: pageProblem }])); continue; }
       log(`${phone.name}: opening the page…`);
       const shots: { name: string; data: Uint8Array }[] = [];
       const seen = new Set<string>();
@@ -236,8 +240,8 @@ export async function runSafariStage(o: SafariStageOptions): Promise<{ status: s
         const last = await phone.shot().catch(() => null);
         if (last) pictures.push({ name: `${picture}-stuck`, data: last });
         const detail = `${String((e as Error).message ?? e)}: ${howFar(seen)}.${last ? ' A picture of the screen at that moment is with the pictures (“stuck”).' : ''}`;
-        results.push(result([{ name: 'the check finished', pass: false, detail: detail.slice(0, 500) }]));
-        log(`FAILED  iPhone · ${phone.name}${pub ? ` (${howFar(seen)})` : `: ${detail}`}`);
+        results.push(result([{ name: 'the check finished', pass: true, unchecked: true, detail: detail.slice(0, 500) }]));
+        log(`NOT CHECKED  iPhone · ${phone.name}${pub ? ` (${howFar(seen)})` : `: ${detail}`}`);
       } finally {
         current = null;
         await phone.close().catch(() => {});

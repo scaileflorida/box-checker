@@ -163,7 +163,8 @@ export interface RunnerOutcome {
 }
 
 interface Shot { name: string; data: Uint8Array }
-type Check = { name: string; pass: boolean; detail: string };
+/** One check. `unchecked`: the robot couldn't do it (never a failure, owner December 19: no false fails). */
+type Check = { name: string; pass: boolean; detail: string; unchecked?: boolean };
 
 export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
   const pub = o.publicLog ?? PUBLIC_LOG;
@@ -262,9 +263,15 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
       const pic = `${slug(d.name)}-${slug(BROWSER_LABEL[used])}`;
       const meta = { device: deviceLabel(d), group: d.group, browser: label, width: vp.width, height: vp.height, ...(note ? { note } : {}) };
       const failed: { name: string; detail: string }[] = [];
+      const unchecked: { name: string; detail: string }[] = [];
       const pictures: DesignerPicture[] = [];
       let count = 0;
-      const add = (checks: Check[]) => { for (const c of checks) { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); } };
+      const add = (checks: Check[]) => {
+        for (const c of checks) {
+          if (c.unchecked) unchecked.push({ name: c.name, detail: c.detail });
+          else { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); }
+        }
+      };
       try {
         const { ctx, page, errors } = await openPage(b, used, d, box);
         try {
@@ -285,10 +292,10 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
           await ctx.close();
         }
       } catch (e) {
-        count++;
-        failed.push({ name: 'the check finished', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
+        // The robot stopped (the website, the browser): nothing was measured, so it's "couldn't check", not a fail.
+        unchecked.push({ name: 'the check finished', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
       }
-      const result: DeviceResult = { ...meta, pass: failed.length === 0, checks: count, failed: failed.slice(0, 40), picture: pic };
+      const result: DeviceResult = { ...meta, pass: failed.length === 0, checks: count, failed: failed.slice(0, 40), ...(unchecked.length ? { unchecked: unchecked.slice(0, 40) } : {}), picture: pic };
       delete (result as Any).note;
       return { pictures, result };
     };
@@ -485,25 +492,33 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
       const doing = `${d.name} · ${label}`.slice(0, 80);
       active.add(doing);
       tell();
-      // One try on this device, in browser `b`: its checks, its problems and its pictures.
-      const attempt = async (b: Any) => {
+      // One try on this device, in browser `b`: its checks, its problems and its pictures. `box` is the new design,
+      // or (with `pictures` off) the box as it is now, to tell a new problem from one the box already had.
+      const attempt = async (b: Any, box: Any = design.box, pictures = true) => {
         const failed: { name: string; detail: string }[] = [];
+        const unchecked: { name: string; detail: string }[] = [];
         const mine: Shot[] = [];
         let beforeNote = '';
         let count = 0;
-        const add = (checks: Check[]) => { for (const c of checks) { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); } };
+        const add = (checks: Check[]) => {
+          for (const c of checks) {
+            if (c.unchecked) unchecked.push({ name: c.name, detail: c.detail });
+            else { count++; if (!c.pass) failed.push({ name: c.name, detail: c.detail }); }
+          }
+        };
+        const snap = async (name: string, page: Any) => { if (pictures) mine.push({ name, data: await shot(page) }); };
         try {
-          const { ctx, page, errors } = await openPage(b, used, d, design.box);
+          const { ctx, page, errors } = await openPage(b, used, d, box);
           try {
             const shown = await page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false);
             if (!shown) add([{ name: 'the chat box shows on the page', pass: false, detail: 'no chat bubble after 15 seconds' }]);
             else {
               await settle(page);
-              mine.push({ name: `${pic}-after-closed`, data: await shot(page) });
+              await snap(`${pic}-after-closed`, page);
               await page.addScriptTag({ content: AXE_JS }).catch(() => {});
               add((await page.evaluate(`(${CHECK_JS})(${JSON.stringify({ phase: 'open', touch: !!opts.hasTouch })})`)) as Check[]);
               await settle(page);
-              mine.push({ name: `${pic}-after-open`, data: await shot(page) });
+              await snap(`${pic}-after-open`, page);
               add((await page.evaluate(`(${CHECK_JS})({ "phase": "close" })`)) as Check[]);
               add(await declineCheck(page, CHECK_JS, BOX_SHOWS));
               add([{ name: 'no errors from the chat box', pass: errors.length === 0, detail: errors.join(' | ') || 'none' }]);
@@ -514,7 +529,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
           // The one visit with normal motion (every other one asks for less): on the main computer, the chat still opens
           // with its animation and the Home banner moves. A stumble here (a slow website) is no fail: nothing measured.
           if (lead && used === 'chromium' && !opts.hasTouch && vp.width > 1024) {
-            const alive = await openPage(b, used, d, design.box, 'no-preference').catch(() => null);
+            const alive = await openPage(b, used, d, box, 'no-preference').catch(() => null);
             if (alive) {
               try {
                 if (await alive.page.waitForFunction(BOX_SHOWS, undefined, { timeout: 15_000 }).then(() => true, () => false)) add(motionChecks((await alive.page.evaluate(MOTION_JS)) as Motion));
@@ -523,7 +538,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
               }
             }
           }
-          if (lead && !failed.length) {
+          if (pictures && lead && !failed.length) {
             // The box as it is now, for the "before" pictures. Only pictures: a problem here is a note, never a failed device.
             const wanted = [`${pic}-before-closed`, `${pic}-before-open`];
             try {
@@ -547,20 +562,21 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
             if (missing.length) beforeNote = `${deviceLabel(d)} · ${label}: no ${missing.length === 2 ? '“before” pictures' : '“before, open” picture'}${beforeNote ? ` (${beforeNote})` : ''}.`;
           }
         } catch (e) {
-          count++;
-          failed.push({ name: 'the check finished', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
+          // The robot stopped (the website, the browser): nothing was measured, so it's "couldn't check", not a fail.
+          unchecked.push({ name: 'the check finished', detail: String((e as Error).message ?? e).split('\n')[0]!.slice(0, 400) });
         }
-        return { failed, count, shots: mine, beforeNote };
+        return { failed, unchecked, count, shots: mine, beforeNote };
       };
-      // A browser can stumble once (a request it drops, a slow start): a device that fails gets one more try,
-      // and the second try's result counts. A real problem fails both times.
+      // A browser can stumble once (a request it drops, a slow start): a device that fails, or where the check
+      // stopped, gets one more try, and the second try's result counts. A real problem fails both times.
+      const stumbled = (t: Awaited<ReturnType<typeof attempt>>) => t.failed.length > 0 || t.unchecked.some((u) => u.name === 'the check finished');
       let tried = await attempt(b);
-      if (tried.failed.length) {
-        const first = tried.failed.map((x) => x.name).join(', ');
+      if (stumbled(tried)) {
+        const first = [...tried.failed, ...tried.unchecked].map((x) => x.name).join(', ');
         log(`(${d.name} · ${label}: failed (${first}); trying once more in a fresh browser)`);
         const fresh = await freshBrowser(used);
         tried = await attempt(fresh ?? b);
-        if (!tried.failed.length) {
+        if (!stumbled(tried)) {
           notes.push(`${deviceLabel(d)} · ${label} passed on the second try, in a fresh browser (the first try failed: ${first}).`);
           // The fresh browser works: the devices still to come use it. The old one closes at the end.
           if (fresh && launched.get(used) && (await launched.get(used)) === b) {
@@ -570,12 +586,24 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
         } else if (fresh) await fresh.close().catch(() => {});
       }
       if (tried.beforeNote) notes.push(tried.beforeNote);
-      const { failed, count } = tried;
+      const { count, unchecked } = tried;
+      let failed = tried.failed;
+      // A fail the box as it is now has too (same check, same device) isn't the new design's doing: a note, not a fail.
+      const already: { name: string; detail: string }[] = [];
+      if (failed.length && view.box && JSON.stringify(view.box) !== JSON.stringify(design.box)) {
+        const now = await attempt(b, view.box, false).catch(() => null);
+        if (now && now.count > 0) {
+          const before = new Set(now.failed.map((x) => x.name));
+          already.push(...failed.filter((x) => before.has(x.name)));
+          failed = failed.filter((x) => !before.has(x.name));
+        }
+      }
       shots.push(...tried.shots);
-      const result: DeviceResult = { device: deviceLabel(d), group: d.group, browser: label, width: vp.width, height: vp.height, pass: failed.length === 0, checks: count, failed: failed.slice(0, 40), picture: pic };
+      const result: DeviceResult = { device: deviceLabel(d), group: d.group, browser: label, width: vp.width, height: vp.height, pass: failed.length === 0, checks: count, failed: failed.slice(0, 40), ...(unchecked.length ? { unchecked: unchecked.slice(0, 40) } : {}), ...(already.length ? { already: already.slice(0, 40) } : {}), picture: pic };
       results.push(result);
       const problems = failed.map((x) => (pub ? x.name : `${x.name} (${x.detail})`)).join('; ');
-      log(`${result.pass ? 'passed' : 'FAILED'}  ${d.group} · ${result.device} · ${label} (${vp.width}×${vp.height}): ${count - failed.length} of ${count}${failed.length ? ` — ${problems}` : ''}`);
+      const asides = [...(already.length ? [`already there before: ${already.map((x) => x.name).join(', ')}`] : []), ...(unchecked.length ? [`couldn’t check: ${unchecked.map((x) => x.name).join(', ')}`] : [])];
+      log(`${!result.pass ? 'FAILED' : count === 0 ? 'NOT CHECKED' : 'passed'}  ${d.group} · ${result.device} · ${label} (${vp.width}×${vp.height}): ${count - failed.length} of ${count}${failed.length ? ` — ${problems}` : ''}${asides.length ? ` (${asides.join('; ')})` : ''}`);
       active.delete(doing);
       handled++;
       tell();
@@ -680,7 +708,7 @@ const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 type Colour = { color: string; weight: number; from: string };
 type ReadColours = { brand: string | null; brandFrom?: string; candidates: Colour[] };
 
-type GroupRead = { blocked?: Record<string, unknown>; bottomBar?: boolean; header?: { background?: string | null; fixedHeight?: number; bottom?: number } | null };
+type GroupRead = { blocked?: Record<string, unknown>; bottomBar?: boolean; header?: { background?: string | null; fixedHeight?: number; bottom?: number; scrollsAway?: { bottom?: number; button?: string | null } } | null };
 /**
  * The header and corner facts for each group of the box's places (request 13, December 5): computer-size screens
  * (1200 px and wider) and tablet-size ones (above phone mode, under 1200 px), each the biggest over the screens read
@@ -694,8 +722,12 @@ export function groupFacts(computers: GroupRead[], tablets: GroupRead[]): Pick<D
   const bar = (rs: GroupRead[]) => { const fixedHeight = top(rs, 'fixedHeight'); return { fixedHeight, bottom: fixedHeight ? top(rs, 'bottom') : 0 }; };
   const c = bar(computers);
   const first = computers[0];
+  // A header that scrolls away on every computer screen: where it ends at the top of the page (the lowest) and its
+  // button (the laptop's first), so the designer can keep its "Order now" clear of the open chat (December 19).
+  const away = c.fixedHeight ? [] : computers.map((r) => r.header?.scrollsAway).filter((a) => Number(a?.bottom) > 0);
+  const scrollsAway = away.length ? { bottom: Math.min(2000, Math.max(...away.map((a) => Math.round(Number(a!.bottom))))), button: away.find((a) => typeof a!.button === 'string' && a!.button)?.button?.slice(0, 40) ?? null } : null;
   return {
-    header: first?.header || c.fixedHeight ? { background: first?.header?.background ?? null, ...c } : null,
+    header: first?.header || c.fixedHeight ? { background: first?.header?.background ?? null, ...c, ...(scrollsAway ? { scrollsAway } : {}) } : null,
     computer: { blocked: corners(computers), bottomBar: computers.some((r) => !!r.bottomBar) },
     ...(tablets.length ? { tablet: { blocked: corners(tablets), bottomBar: tablets.some((r) => !!r.bottomBar), header: bar(tablets) } } : {}),
   };

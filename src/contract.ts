@@ -51,8 +51,11 @@ export interface DesignSignals {
   candidates: { color: string; weight: number; from: string }[];
   buttonRadius: number | null;
   font: { family: string; web: boolean } | null;
-  /** The top bar; fixedHeight and bottom on computer-size screens (1200 px and wider). Tablets': `tablet.header`. */
-  header: { background: string | null; fixedHeight?: number; bottom?: number } | null;
+  /**
+   * The top bar; fixedHeight and bottom on computer-size screens (1200 px and wider). Tablets': `tablet.header`.
+   * scrollsAway: a header that scrolls away, where it ends at the top of the page and its filled button (December 19).
+   */
+  header: { background: string | null; fixedHeight?: number; bottom?: number; scrollsAway?: { bottom: number; button: string | null } } | null;
   /** The colour of the website's cards (boxes set apart from the page), or null. */
   surface?: string | null;
   /** Computer-size screens (1200 px and wider). */
