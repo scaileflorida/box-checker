@@ -7,7 +7,7 @@
 # How it gets in, with no password stored here: GitHub's short-lived signed ID for this run (src/exam-gate.ts).
 # This repository is public, so its logs are public: only counts and ids are printed, never a reply or a price.
 name: Answer exam
-run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || 'Answer exam' }}
+run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || inputs.mode == 'reasons' && 'Questions by reason' || 'Answer exam' }}
 
 on:
   workflow_dispatch:
@@ -17,15 +17,15 @@ on:
         required: false
         default: ''
       mode:
-        description: 'exam = the answer exam (before going live); compare = time and cost of the phone setups, changes nothing'
+        description: 'exam = the answer exam (before going live); compare = time and cost of the phone setups; reasons = practice calls for the questions by reason. The last two change nothing'
         type: choice
-        options: [exam, compare]
+        options: [exam, compare, reasons]
         default: exam
 
 permissions: {}
 
 concurrency:
-  group: bella-exam${{ inputs.mode == 'compare' && '-compare' || '' }}
+  group: bella-exam${{ inputs.mode != 'exam' && '-compare' || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -44,7 +44,7 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: The answer exam on the new version
-        if: inputs.mode != 'compare'
+        if: inputs.mode == 'exam'
         env:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
@@ -54,4 +54,11 @@ jobs:
         env:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+        run: npx tsx src/phone-compare.ts
+      - name: Practice calls for the questions by reason
+        if: inputs.mode == 'reasons'
+        env:
+          EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
+          EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+          EXAM_SET: reasons
         run: npx tsx src/phone-compare.ts
