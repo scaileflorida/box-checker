@@ -26,6 +26,8 @@
 # chat_key box when it starts, the secret LIVE_CHAT_KEY, or else the one below (Example Cool Air). No password or private key: a chat box key is
 # already public in the page of any website that shows the box.
 name: Live iPhone check
+# The go-live step (ai-assistant scripts/go-live.mjs) finds the run of an update by this name. Keep the two the same.
+run-name: Live iPhone check ${{ inputs.engine || 'live' }}
 
 on:
   workflow_dispatch:
