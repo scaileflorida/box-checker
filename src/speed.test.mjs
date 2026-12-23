@@ -34,5 +34,5 @@ test('over a limit is measured again, and every run counts', async () => {
 test('the live check runs it, and the answer waits for it', () => {
   const yml = readFileSync(new URL('../.github/workflows/live-iphone.yml', import.meta.url), 'utf8');
   assert.match(yml, /run: node speed\.mjs/);
-  assert.match(yml, /needs: \[sizes, speed, iphone\]/);
+  assert.match(yml, /needs: \[sizes, speed\]/);
 });

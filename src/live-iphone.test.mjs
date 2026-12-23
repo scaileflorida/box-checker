@@ -2,7 +2,9 @@
 // waited. The check on every phone size (Linux) decides; a missing Mac is a note; a real iPhone failure still stops.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -27,18 +29,45 @@ test('every phone size we support is on the list', () => {
   for (const [w, h] of [[375, 667], [375, 812], [390, 844], [430, 932], [440, 956], [360, 740], [412, 915], [673, 841], [344, 882]]) has(w, h);
 });
 
-// Runs the verdict job's own script, so the rule itself is tested, not its wording.
+// Runs the verdict job's own script, so the rule itself is tested, not its wording. A stand-in "gh" answers with the
+// Mac job as GitHub would, and "sleep" moves on to the next answer instead of waiting.
 const script = live.slice(live.lastIndexOf('run: |') + 6).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n');
-const verdict = (SIZES, IPHONE, SPEED = 'success') =>
-  spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: '/dev/null', SIZES, IPHONE, SPEED } }).status;
+const step = (name, conclusion) => ({ name, conclusion });
+const MAC = {
+  passed: { status: 'completed', steps: [step('The live chat box on iPhones', 'success'), step('A real iPhone failed a check', 'skipped')] },
+  failed: { status: 'completed', steps: [step('The live chat box on iPhones', 'failure'), step('A real iPhone failed a check', 'failure')] },
+  broke: { status: 'completed', steps: [step('The live chat box on iPhones', 'failure'), step('A real iPhone failed a check', 'skipped')] },
+  running: { status: 'in_progress', steps: [step('The live chat box on iPhones', null)] },
+  waiting: { status: 'queued', steps: [] },
+};
+function verdict(sizes, macs, { speed = 'success', minutes = 1 } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'verdict-'));
+  try {
+    [macs].flat().forEach((m, i) => writeFileSync(join(dir, `${i}.json`), JSON.stringify({ jobs: [{ name: 'Real iPhone Safari', ...MAC[m] }] })));
+    writeFileSync(join(dir, 'run.json'), JSON.stringify({ run_started_at: new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z/, 'Z') }));
+    writeFileSync(join(dir, 'turn'), '0');
+    writeFileSync(join(dir, 'gh'), `#!/bin/bash\ncase "$2" in *jobs*) f=$(cat ${dir}/turn).json ;; *) f=run.json ;; esac\nexec jq -r "$4" "${dir}/$f"\n`, { mode: 0o755 });
+    writeFileSync(join(dir, 'sleep'), `#!/bin/bash\necho $(( $(cat ${dir}/turn) + 1 )) > ${dir}/turn\n`, { mode: 0o755 });
+    const env = { PATH: `${dir}:${process.env.PATH}`, GITHUB_STEP_SUMMARY: '/dev/null', GITHUB_REPOSITORY: 'x/y', GITHUB_RUN_ID: '1', JOBS: 'repos/x/y/actions/runs/1/attempts/1/jobs', SIZES: sizes, SPEED: speed };
+    const r = spawnSync('bash', ['-e', '-c', script], { env, timeout: 10_000 });
+    return { ok: r.status === 0, waited: Number(readFileSync(join(dir, 'turn'), 'utf8')) };
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
 
 test('the verdict', () => {
-  assert.equal(verdict('success', 'passed'), 0);
-  assert.equal(verdict('success', ''), 0, 'no Mac free never holds up a version');
-  assert.equal(verdict('success', 'not-checked'), 0);
-  assert.notEqual(verdict('success', 'failed'), 0, 'a real iPhone failure stops it');
-  for (const s of ['failure', 'cancelled', 'skipped']) assert.notEqual(verdict(s, 'passed'), 0, `sizes ${s}`);
-  for (const s of ['failure', 'cancelled', 'skipped', '']) assert.notEqual(verdict('success', 'passed', s), 0, `speed ${s}`);
+  assert.deepEqual(verdict('success', 'passed'), { ok: true, waited: 0 });
+  assert.deepEqual(verdict('success', 'broke'), { ok: true, waited: 0 }, 'a Mac that broke says nothing about the chat box');
+  assert.equal(verdict('success', 'failed').ok, false, 'a real iPhone failure stops it');
+  for (const s of ['failure', 'cancelled', 'skipped']) assert.equal(verdict(s, 'passed').ok, false, `sizes ${s}`);
+  for (const speed of ['failure', 'cancelled', 'skipped', '']) assert.equal(verdict('success', 'passed', { speed }).ok, false, `speed ${speed}`);
+});
+
+test('the answer waits for a Mac that started, not for one that never comes', () => {
+  assert.deepEqual(verdict('success', 'waiting', { minutes: 6 }), { ok: true, waited: 0 }, 'no Mac after 5 minutes: go on');
+  assert.deepEqual(verdict('success', ['waiting', 'running', 'failed']), { ok: false, waited: 2 });
+  assert.deepEqual(verdict('success', ['running', 'running', 'failed'], { minutes: 20 }), { ok: false, waited: 2 }, 'started: always waited for');
 });
 
 // Guard (Dec 22): runs of the same code disagreed, because the check read the page before the phone was ready.
