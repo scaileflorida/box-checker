@@ -21,6 +21,10 @@ on:
         type: choice
         options: [exam, compare, danger, callers, tenants, reasons, departments, returning]
         default: exam
+      only:
+        description: 'Practice calls only: run just these calls again, ids with commas between them (a run that had mistakes prints the list). Empty: all of them'
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -56,6 +60,7 @@ jobs:
         env:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+          EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts
       - name: Practice calls about someone in danger
         if: inputs.mode == 'danger'
@@ -63,6 +68,7 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: danger
+          EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts
       - name: Practice calls from people who are not customers
         if: inputs.mode == 'callers'
@@ -70,6 +76,7 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: callers
+          EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts
       - name: Practice calls with two people involved
         if: inputs.mode == 'tenants'
@@ -77,6 +84,7 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: tenants
+          EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts
       - name: Practice calls for the questions by reason
         if: inputs.mode == 'reasons'
@@ -84,6 +92,7 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: reasons
+          EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts
       - name: Practice calls that ask for a department
         if: inputs.mode == 'departments'
@@ -91,6 +100,7 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: departments
+          EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts
       - name: Practice calls from people who called before
         if: inputs.mode == 'returning'
@@ -98,4 +108,5 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: returning
+          EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts

@@ -55,3 +55,27 @@ test('another list of calls is asked for by name, every time', async () => {
     assert.deepEqual(f.asked, [{ compare: { set } }, { compare: { set, setup: 'live', scenario } }]);
   }
 });
+
+test('only the named calls run again, and a run with mistakes says which', async () => {
+  const lines = [];
+  const f = fake((b) => (b.compare.setup ? [{ ok: b.compare.scenario !== 'reason:b:es', cents: 0.5, turns: [] }] : [{ setups: ['live'], scenarios: ['reason:a:en', 'reason:b:es', 'reason:c:en'] }]));
+  const o = { env, fetch: f.fetch, log: (s) => lines.push(s) };
+  const first = await runCompare('https://check.example', 'https://live.example', o, 'reasons');
+  assert.deepEqual(first.again, ['reason:b:es']);
+  assert.match(lines.join('\n'), /Run only these again: reason:b:es/);
+  f.asked.length = 0;
+  await runCompare('https://check.example', 'https://live.example', o, 'reasons', first.again);
+  assert.deepEqual(f.asked.slice(1), [{ compare: { set: 'reasons', setup: 'live', scenario: 'reason:b:es' } }]);
+});
+
+test('a named call that does not exist stops the run instead of passing', async () => {
+  const f = fake((b) => (b.compare.setup ? [{ ok: true, turns: [] }] : [lists]));
+  await assert.rejects(runCompare('https://check.example', 'https://live.example', { env, fetch: f.fetch, log: () => {} }, '', ['voice:a:en', 'voice:typo:en']), /1 of the 2 named calls/);
+  assert.equal(f.asked.length, 1);
+});
+
+test('calls never reached because the budget ran out are on the list to run again', async () => {
+  const f = fake((b) => (b.compare.setup ? [{ error: 'budget_spent' }, 409] : [{ setups: ['live'], scenarios: ['reason:a:en', 'reason:b:es'] }]));
+  const r = await runCompare('https://check.example', 'https://live.example', { env, fetch: f.fetch, log: () => {} }, 'reasons');
+  assert.deepEqual(r.again, ['reason:a:en', 'reason:b:es']);
+});

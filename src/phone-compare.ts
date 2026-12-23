@@ -13,8 +13,9 @@ type Opts = NonNullable<Parameters<typeof asker>[2]>;
 
 export const at = (xs: number[], share: number) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * share))]! : 0);
 
-/** `set` = another list of calls the service knows (danger = someone in danger, reasons = the questions by reason). */
-export async function runCompare(engine: string, audience: string, o: Opts = {}, set = '') {
+/** `set` = another list of calls the service knows (danger = someone in danger, reasons = the questions by reason).
+ * `only` = just these call ids, to run again what failed; an id the service doesn't know stops the run. */
+export async function runCompare(engine: string, audience: string, o: Opts = {}, set = '', only: string[] = []) {
   const log = o.log ?? console.log;
   const ask = asker(engine, audience, o);
   const which = set ? { set } : {};
@@ -22,9 +23,12 @@ export async function runCompare(engine: string, audience: string, o: Opts = {},
   if (list.status !== 200 || !Array.isArray(list.out.setups) || !Array.isArray(list.out.scenarios)) throw new Error(`The service answered ${list.status} to the list.`);
   const safe = (xs: string[]) => xs.filter((x) => typeof x === 'string' && SAFE.test(x));
   const setups = safe(list.out.setups);
-  const calls = safe(list.out.scenarios);
-  log(`${calls.length} scripted calls, ${setups.length} setups.`);
-  const sum = new Map(setups.map((s) => [s, { ran: 0, ok: 0, failed: [] as string[], broken: [] as string[], first: [] as number[], done: [] as number[], cents: 0 }]));
+  const all = safe(list.out.scenarios);
+  const unknown = only.filter((id) => !all.includes(id));
+  if (unknown.length) throw new Error(`${unknown.length} of the ${only.length} named calls are not in this list${unknown.every((id) => SAFE.test(id)) ? `: ${unknown.join(', ')}` : ''}.`);
+  const calls = only.length ? all.filter((id) => only.includes(id)) : all;
+  log(`${only.length ? `Only ${calls.length} of ${all.length}` : calls.length} scripted calls, ${setups.length} setups.`);
+  const sum = new Map(setups.map((s) => [s, { ran: 0, ok: 0, failed: [] as string[], broken: [] as string[], good: new Set<string>(), first: [] as number[], done: [] as number[], cents: 0 }]));
   let stop = '';
   // Call by call, all setups in turn, so a slow minute at the provider hits every setup alike.
   for (const [i, scenario] of calls.entries()) {
@@ -40,8 +44,10 @@ export async function runCompare(engine: string, audience: string, o: Opts = {},
         continue;
       }
       t.ran++;
-      if (r.out.ok === true) t.ok++;
-      else t.failed.push(scenario);
+      if (r.out.ok === true) {
+        t.ok++;
+        t.good.add(scenario);
+      } else t.failed.push(scenario);
       t.cents += Number(r.out.cents) || 0;
       for (const turn of r.out.turns ?? []) {
         if (Number.isFinite(turn.firstSentenceMs)) t.first.push(Number(turn.firstSentenceMs));
@@ -55,12 +61,15 @@ export async function runCompare(engine: string, audience: string, o: Opts = {},
     if (t.failed.length) log(`   wrong: ${t.failed.join(', ')}`);
     if (t.broken.length) log(`   did not run: ${t.broken.join(', ')}`);
   }
-  return { sum, stop };
+  // Everything that still needs a good run, ready to paste into "only". Calls never reached after an early stop count too.
+  const again = calls.filter((id) => [...sum.values()].some((t) => !t.good.has(id)));
+  if (again.length) log(`Run only these again: ${again.join(',')}`);
+  return { sum, stop, again };
 }
 
 async function main() {
   try {
-    const r = await runCompare(process.env.EXAM_ENGINE || '', process.env.EXAM_AUDIENCE || '', {}, process.env.EXAM_SET || '');
+    const r = await runCompare(process.env.EXAM_ENGINE || '', process.env.EXAM_AUDIENCE || '', {}, process.env.EXAM_SET || '', (process.env.EXAM_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean));
     if (r.stop) {
       console.log(`::error title=Phone comparison::Stopped early (${r.stop}).`);
       process.exit(1);
