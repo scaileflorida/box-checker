@@ -7,7 +7,7 @@
 # How it gets in, with no password stored here: GitHub's short-lived signed ID for this run (src/exam-gate.ts).
 # This repository is public, so its logs are public: only counts and ids are printed, never a reply or a price.
 name: Answer exam
-run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || inputs.mode == 'danger' && 'Danger calls' || inputs.mode == 'callers' && 'Callers who are not customers' || inputs.mode == 'tenants' && 'Calls with two people involved' || inputs.mode == 'reasons' && 'Questions by reason' || 'Answer exam' }}
+run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || inputs.mode == 'danger' && 'Danger calls' || inputs.mode == 'callers' && 'Callers who are not customers' || inputs.mode == 'tenants' && 'Calls with two people involved' || inputs.mode == 'reasons' && 'Questions by reason' || format('Answer exam {0}', inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev') }}
 
 on:
   workflow_dispatch:
