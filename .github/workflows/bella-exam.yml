@@ -24,8 +24,10 @@ on:
 
 permissions: {}
 
+# Exams on different test addresses run side by side (each writes the result of its own version). Practice calls
+# share one place for their conversations, so those wait for each other. GitHub keeps only one run waiting.
 concurrency:
-  group: bella-exam${{ inputs.mode != 'exam' && '-compare' || '' }}
+  group: bella-exam-${{ inputs.mode != 'exam' && 'practice-calls' || inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
   cancel-in-progress: false
 
 jobs:
