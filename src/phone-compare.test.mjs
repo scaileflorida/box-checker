@@ -49,7 +49,9 @@ test('the answer exam still works through the shared helper', async () => {
 });
 
 test('another list of calls is asked for by name, every time', async () => {
-  const f = fake((b) => (b.compare.setup ? [{ ok: true, problems: 0, cents: 0.5, turns: [] }] : [{ setups: ['live'], scenarios: ['reason:leak:en'] }]));
-  await runCompare('https://check.example', 'https://live.example', { env, fetch: f.fetch, log: () => {} }, 'reasons');
-  assert.deepEqual(f.asked, [{ compare: { set: 'reasons' } }, { compare: { set: 'reasons', setup: 'live', scenario: 'reason:leak:en' } }]);
+  for (const [set, scenario] of [['danger', 'danger:gas-line:en'], ['reasons', 'reason:leak:en']]) {
+    const f = fake((b) => (b.compare.setup ? [{ ok: true, problems: 0, cents: 0.5, turns: [] }] : [{ setups: ['live'], scenarios: [scenario] }]));
+    await runCompare('https://check.example', 'https://live.example', { env, fetch: f.fetch, log: () => {} }, set);
+    assert.deepEqual(f.asked, [{ compare: { set } }, { compare: { set, setup: 'live', scenario } }]);
+  }
 });

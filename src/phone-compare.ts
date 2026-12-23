@@ -13,7 +13,7 @@ type Opts = NonNullable<Parameters<typeof asker>[2]>;
 
 export const at = (xs: number[], share: number) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * share))]! : 0);
 
-/** `set` = another list of calls the service knows (reasons = the questions by reason). */
+/** `set` = another list of calls the service knows (danger = someone in danger, reasons = the questions by reason). */
 export async function runCompare(engine: string, audience: string, o: Opts = {}, set = '') {
   const log = o.log ?? console.log;
   const ask = asker(engine, audience, o);
