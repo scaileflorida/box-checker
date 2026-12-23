@@ -12,8 +12,10 @@
 #   iphone   Real iPhone Safari (Apple's iOS Simulator) on the smallest and largest iPhone, on GitHub's Intel Macs.
 #            Dec 21: GitHub ran short of its newer Macs ("macos-latest", arm64) and nine checks in a row never
 #            started; Intel Macs started in seconds. Don't go back to macos-latest.
-#   verdict  The answer. A failed check on any of them fails the run. No Mac free is only a note: it never holds up a
-#            version, because it says nothing about the chat box.
+#   verdict  The answer, in the job "Safe to go live?". A failed check on any of them is a no. No Mac free is only a
+#            note: it never holds up a version, because it says nothing about the chat box. So the answer waits for a
+#            Mac that started, but not for one that hasn't after 5 minutes (Dec 23: GitHub had none, and every answer
+#            came 15 minutes late). Read this job, not the run's own mark: GitHub marks the run red when no Mac comes.
 #
 # What each does (src/live-iphone.ts): serves a fictional sample website (Example Plumbing, src/live-page.html) with
 # the chat box's one line in it, opens it on each phone, and the page checks itself (src/live-check.js): the box
@@ -108,8 +110,6 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
-    outputs:
-      verdict: ${{ steps.check.outputs.verdict }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -123,6 +123,10 @@ jobs:
         env:
           IPHONES: ${{ inputs.iphones }}
         run: npx tsx src/live-iphone.ts
+      # The answer job looks for this step by its name: a broken Mac fails the step above, but not this one.
+      - name: A real iPhone failed a check
+        if: always() && steps.check.outputs.verdict == 'failed'
+        run: exit 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -133,20 +137,43 @@ jobs:
 
   verdict:
     name: Safe to go live?
-    needs: [sizes, speed, iphone]
+    needs: [sizes, speed]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 45
+    permissions:
+      actions: read
     steps:
       - name: The answer
         env:
           SIZES: ${{ needs.sizes.result }}
           SPEED: ${{ needs.speed.result }}
-          IPHONE: ${{ needs.iphone.outputs.verdict }}
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=50
         run: |
           say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           if [ "$SIZES" != success ]; then say "No: the check on every phone size didn't pass."; exit 1; fi
           if [ "$SPEED" != success ]; then say "No: the page speed check didn't pass."; exit 1; fi
+          # passed, failed, waiting (no Mac yet), running, or none (no Mac came, or it broke).
+          iphone() {
+            gh api "$JOBS" --jq '[.jobs[] | select(.name == "Real iPhone Safari")][0] as $j
+              | if $j == null then "waiting"
+                elif any($j.steps[]?; .name == "A real iPhone failed a check" and .conclusion == "failure") then "failed"
+                elif any($j.steps[]?; .name == "The live chat box on iPhones" and .conclusion == "success") then "passed"
+                elif $j.status == "completed" then "none"
+                elif $j.status == "in_progress" then "running"
+                else "waiting" end' || echo unknown
+          }
+          START=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.run_started_at | fromdateiso8601')
+          while :; do
+            IPHONE=$(iphone)
+            AGE=$(( $(date +%s) - START ))
+            case "$IPHONE" in
+              passed|failed|none) break ;;
+              waiting) if [ "$AGE" -ge 300 ]; then break; fi ;;
+            esac
+            sleep 15
+          done
           case "$IPHONE" in
             passed) say "Yes: every phone size and the page speed passed, and so did real iPhone Safari." ;;
             failed) say "No: real iPhone Safari failed a check."; exit 1 ;;
