@@ -47,3 +47,9 @@ test('the answer exam still works through the shared helper', async () => {
   const f = fake((b) => (b.businessId ? [{ ok: b.businessId === 'biz-1', passed: 3, total: 4, newFailures: ['price:x:quote:en (chat)'] }] : [{ versionId: 'v1', expected: ['biz-1', 'biz-2'] }]));
   assert.deepEqual(await runGate('https://check.example', 'https://live.example', { env, fetch: f.fetch, log: () => {} }), { version: 'v1', tested: 2, bad: 1 });
 });
+
+test('another list of calls is asked for by name, every time', async () => {
+  const f = fake((b) => (b.compare.setup ? [{ ok: true, problems: 0, cents: 0.5, turns: [] }] : [{ setups: ['live'], scenarios: ['danger:gas-line:en'] }]));
+  await runCompare('https://check.example', 'https://live.example', { env, fetch: f.fetch, log: () => {} }, 'danger');
+  assert.deepEqual(f.asked, [{ compare: { set: 'danger' } }, { compare: { set: 'danger', setup: 'live', scenario: 'danger:gas-line:en' } }]);
+});

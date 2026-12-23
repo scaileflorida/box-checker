@@ -13,10 +13,12 @@ type Opts = NonNullable<Parameters<typeof asker>[2]>;
 
 export const at = (xs: number[], share: number) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * share))]! : 0);
 
-export async function runCompare(engine: string, audience: string, o: Opts = {}) {
+/** `set` = another list of calls the service knows (danger = someone in danger). */
+export async function runCompare(engine: string, audience: string, o: Opts = {}, set = '') {
   const log = o.log ?? console.log;
   const ask = asker(engine, audience, o);
-  const list = await ask<Out>({ compare: {} });
+  const which = set ? { set } : {};
+  const list = await ask<Out>({ compare: { ...which } });
   if (list.status !== 200 || !Array.isArray(list.out.setups) || !Array.isArray(list.out.scenarios)) throw new Error(`The service answered ${list.status} to the list.`);
   const safe = (xs: string[]) => xs.filter((x) => typeof x === 'string' && SAFE.test(x));
   const setups = safe(list.out.setups);
@@ -29,7 +31,7 @@ export async function runCompare(engine: string, audience: string, o: Opts = {})
     for (let k = 0; k < setups.length && !stop; k++) {
       const setup = setups[(i + k) % setups.length]!;
       const t = sum.get(setup)!;
-      const r = await ask<Out>({ compare: { setup, scenario } });
+      const r = await ask<Out>({ compare: { ...which, setup, scenario } });
       if (r.status !== 200) {
         const why = r.out.error && SAFE.test(r.out.error) ? r.out.error : String(r.status);
         t.broken.push(scenario);
@@ -58,7 +60,7 @@ export async function runCompare(engine: string, audience: string, o: Opts = {})
 
 async function main() {
   try {
-    const r = await runCompare(process.env.EXAM_ENGINE || '', process.env.EXAM_AUDIENCE || '');
+    const r = await runCompare(process.env.EXAM_ENGINE || '', process.env.EXAM_AUDIENCE || '', {}, process.env.EXAM_SET || '');
     if (r.stop) {
       console.log(`::error title=Phone comparison::Stopped early (${r.stop}).`);
       process.exit(1);
