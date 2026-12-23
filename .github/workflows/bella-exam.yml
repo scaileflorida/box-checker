@@ -7,7 +7,7 @@
 # How it gets in, with no password stored here: GitHub's short-lived signed ID for this run (src/exam-gate.ts).
 # This repository is public, so its logs are public: only counts and ids are printed, never a reply or a price.
 name: Answer exam
-run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || inputs.mode == 'danger' && 'Danger calls' || inputs.mode == 'callers' && 'Callers who are not customers' || inputs.mode == 'tenants' && 'Calls with two people involved' || inputs.mode == 'reasons' && 'Questions by reason' || format('Answer exam {0}', inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev') }}
+run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || inputs.mode == 'danger' && 'Danger calls' || inputs.mode == 'callers' && 'Callers who are not customers' || inputs.mode == 'tenants' && 'Calls with two people involved' || inputs.mode == 'reasons' && 'Questions by reason' || inputs.mode == 'departments' && 'Calls that ask for a department' || inputs.mode == 'returning' && 'People who call back' || format('Answer exam {0}', inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev') }}
 
 on:
   workflow_dispatch:
@@ -17,9 +17,9 @@ on:
         required: false
         default: ''
       mode:
-        description: 'exam = the answer exam (before going live); compare = time and cost of the phone setups; danger = practice calls about someone in danger; callers = practice calls from people who are not customers; tenants = practice calls with two people involved, like a tenant and the owner; reasons = practice calls for the questions by reason. The last five change nothing'
+        description: 'exam = the answer exam (before going live); compare = time and cost of the phone setups; danger = practice calls about someone in danger; callers = practice calls from people who are not customers; tenants = practice calls with two people involved, like a tenant and the owner; reasons = practice calls for the questions by reason. departments = practice calls that ask for a department or a person; returning = practice calls from people who called before. All but exam change nothing'
         type: choice
-        options: [exam, compare, danger, callers, tenants, reasons]
+        options: [exam, compare, danger, callers, tenants, reasons, departments, returning]
         default: exam
 
 permissions: {}
@@ -84,4 +84,18 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: reasons
+        run: npx tsx src/phone-compare.ts
+      - name: Practice calls that ask for a department
+        if: inputs.mode == 'departments'
+        env:
+          EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
+          EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+          EXAM_SET: departments
+        run: npx tsx src/phone-compare.ts
+      - name: Practice calls from people who called before
+        if: inputs.mode == 'returning'
+        env:
+          EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
+          EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+          EXAM_SET: returning
         run: npx tsx src/phone-compare.ts
