@@ -7,6 +7,7 @@
 // Needs the workflow's "permissions: id-token: write".
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { githubId } from './github-id.ts';
 
 export class ClaimRefused extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -21,10 +22,7 @@ export async function claimKey(engine: string, job: string, o: { env?: NodeJS.Pr
   if (!/^[0-9a-f-]{36}$/i.test(job)) throw new Error('The job number looks wrong.');
   const audience = engine.replace(/\/+$/, '');
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(audience)) throw new Error('The engine’s address must be https://host.');
-  const got = await f(`${idUrl}${idUrl.includes('?') ? '&' : '?'}audience=${encodeURIComponent(audience)}`, { headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' } });
-  if (!got.ok) throw new Error(`GitHub didn’t give an ID (${got.status}).`);
-  const id = ((await got.json().catch(() => ({}))) as { value?: string }).value;
-  if (!id) throw new Error('GitHub’s answer had no ID in it.');
+  const id = await githubId(idUrl, idToken, audience, { fetch: f });
   if (env.GITHUB_ACTIONS === 'true') console.log(`::add-mask::${id}`);
   const res = await f(`${audience}/v1/design-jobs/${encodeURIComponent(job)}/claim`, { method: 'POST', headers: { Authorization: `Bearer ${id}`, Accept: 'application/json' } });
   const body = (await res.json().catch(() => ({}))) as { key?: string; errors?: string[] };

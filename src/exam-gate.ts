@@ -9,6 +9,7 @@
 // EXAM_AUDIENCE is the service's own address (the ID is made out to it); the test address serves the same service.
 // Needs the workflow's "permissions: id-token: write".
 import { fileURLToPath } from 'node:url';
+import { githubId } from './github-id.ts';
 
 type Gate = { versionId?: string; expected?: string[]; businessId?: string; ok?: boolean; passed?: number; total?: number; newFailures?: string[]; skipped?: string; error?: string };
 const ADDRESS = /^https:\/\/[a-z0-9.-]+(:\d+)?$/i;
@@ -31,10 +32,7 @@ export function asker(engine: string, audience: string, o: Opts = {}) {
   if (!idUrl || !idToken) throw new Error('No GitHub ID here: this runs on GitHub, in a workflow with "id-token: write".');
   // A fresh ID for each call: one business's exam can take minutes, and an ID lasts only a few.
   const id = async () => {
-    const got = await f(`${idUrl}${idUrl.includes('?') ? '&' : '?'}audience=${encodeURIComponent(aud)}`, { headers: { Authorization: `Bearer ${idToken}`, Accept: 'application/json' } });
-    if (!got.ok) throw new Error(`GitHub didn’t give an ID (${got.status}).`);
-    const v = ((await got.json().catch(() => ({}))) as { value?: string }).value;
-    if (!v) throw new Error('GitHub’s answer had no ID in it.');
+    const v = await githubId(idUrl, idToken, aud, { fetch: f });
     if (env.GITHUB_ACTIONS === 'true') log(`::add-mask::${v}`);
     return v;
   };
