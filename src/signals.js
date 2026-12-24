@@ -3,7 +3,7 @@
 // sends what it saw to the engine (which turns it into chat box settings). Plain JavaScript that
 // every browser runs as it is. It only reads; it changes nothing except scrolling down and back up.
 // The result: { url, title, background, text, brand, brandFrom, candidates, buttonRadius, font,
-// header: { background, fixedHeight, bottom }, surface, blocked: { 'bottom-right', 'bottom-left' }, bottomBar, otherChat }.
+// header: { background, fixedHeight, bottom, scrollsAway?: { bottom, button } }, surface, blocked: { 'bottom-right', 'bottom-left' }, bottomBar, otherChat }.
 (async function () {
   var W = window.innerWidth, H = window.innerHeight;
   var canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
@@ -297,6 +297,17 @@
   var head = document.querySelector('header, [role=banner]');
   var header = head && !ours(head) ? { background: (function (c) { return c ? hex(c) : null; })(behind(head)) } : null;
   if (header || fixedTop) header = { background: header ? header.background : null, fixedHeight: fixedTop, bottom: fixedTop ? topBottom : 0 };
+  // A header that scrolls away: where it ends at the very top of the page, and its filled button ("Order now"), if
+  // it has one. The open chat covers that button while visitors chat at the top (the bench, December 19), so the
+  // designer can keep room above the chat for it. Left out when the header stays (then fixedHeight says it) or is
+  // not a bar at the top.
+  if (header && !fixedTop) {
+    var hr = head.getBoundingClientRect();
+    if (shown(head, hr) && hr.top <= Math.min(200, H * 0.3) && hr.height >= 24 && hr.bottom <= H * 0.4 && hr.width >= W * 0.5) {
+      var cta = buttons.filter(function (b) { return head.contains(b.n); }).sort(function (a, b) { return b.w - a.w; })[0];
+      header.scrollsAway = { bottom: Math.round(hr.bottom), button: cta ? words(cta.n) || null : null };
+    }
+  }
 
   // 6b. The cards' colour ("surface"): boxes on the page with their own solid colour, set apart from the page by
   // rounded corners, a shadow or a border (white cards on a cream page, say), by how much of the first screens they cover.
