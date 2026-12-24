@@ -7,7 +7,7 @@
 # How it gets in, with no password stored here: GitHub's short-lived signed ID for this run (src/exam-gate.ts).
 # This repository is public, so its logs are public: only counts and ids are printed, never a reply or a price.
 name: Answer exam
-run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || inputs.mode == 'danger' && 'Danger calls' || inputs.mode == 'callers' && 'Callers who are not customers' || inputs.mode == 'tenants' && 'Calls with two people involved' || inputs.mode == 'reasons' && 'Questions by reason' || inputs.mode == 'departments' && 'Calls that ask for a department' || inputs.mode == 'returning' && 'People who call back' || format('Answer exam {0}', inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev') }}
+run-name: ${{ inputs.mode == 'compare' && 'Phone setup comparison' || inputs.mode == 'danger' && 'Danger calls' || inputs.mode == 'callers' && 'Callers who are not customers' || inputs.mode == 'tenants' && 'Calls with two people involved' || inputs.mode == 'reasons' && 'Questions by reason' || inputs.mode == 'departments' && 'Calls that ask for a department' || inputs.mode == 'returning' && 'People who call back' || inputs.mode == 'hard' && 'Hard questions, chat and phone' || format('Answer exam {0}', inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev') }}
 
 on:
   workflow_dispatch:
@@ -17,9 +17,9 @@ on:
         required: false
         default: ''
       mode:
-        description: 'exam = the answer exam (before going live); compare = time and cost of the phone setups; danger = practice calls about someone in danger; callers = practice calls from people who are not customers; tenants = practice calls with two people involved, like a tenant and the owner; reasons = practice calls for the questions by reason. departments = practice calls that ask for a department or a person; returning = practice calls from people who called before. All but exam change nothing'
+        description: 'exam = the answer exam (before going live); compare = time and cost of the phone setups; danger = practice calls about someone in danger; callers = practice calls from people who are not customers; tenants = practice calls with two people involved, like a tenant and the owner; reasons = practice calls for the questions by reason. departments = practice calls that ask for a department or a person; returning = practice calls from people who called before; hard = hard questions, each by chat and by phone. All but exam change nothing'
         type: choice
-        options: [exam, compare, danger, callers, tenants, reasons, departments, returning]
+        options: [exam, compare, danger, callers, tenants, reasons, departments, returning, hard]
         default: exam
       only:
         description: 'Practice calls only: run just these calls again, ids with commas between them (a run that had mistakes prints the list). Empty: all of them'
@@ -108,5 +108,13 @@ jobs:
           EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
           EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
           EXAM_SET: returning
+          EXAM_ONLY: ${{ inputs.only }}
+        run: npx tsx src/phone-compare.ts
+      - name: Hard questions, by chat and by phone
+        if: inputs.mode == 'hard'
+        env:
+          EXAM_ENGINE: ${{ inputs.engine || 'https://check-scaile-engine.scaileflorida.workers.dev' }}
+          EXAM_AUDIENCE: https://scaile-engine.scaileflorida.workers.dev
+          EXAM_SET: hard
           EXAM_ONLY: ${{ inputs.only }}
         run: npx tsx src/phone-compare.ts
