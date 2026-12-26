@@ -1,6 +1,6 @@
 // Guard (Dec 21): on a website with a cookie notice, the robot declines it like a visitor and fails when the chat box
 // disappears. Example pages only, in a real browser. Runs in the Test workflow.
-import { test, before, after } from 'node:test';
+import { describe, test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { tsImport } from 'tsx/esm/api';
@@ -36,15 +36,17 @@ async function run(body, size = { width: 390, height: 844 }) {
   return checks;
 }
 
+// Side by side: each page mostly waits for the box to settle, in its own private window, so nobody disturbs another.
+describe('cookie notice', { concurrency: true }, () => {
 test('declining that hides the chat box fails', async () => {
   const [c] = await run(BOX + notice(`<button>Accept all</button><button onclick="${HIDE}">Decline</button>`));
   assert.equal(c.pass, false); assert.match(c.detail, /pressing "Decline".*bubble is gone/);
 });
 test('declining that leaves the chat box passes', async () => {
-  for (const words of ['Reject all', 'Decline All Cookies', 'Only necessary', 'Use necessary cookies only', 'Rechazar todas', 'Solo necesarias', 'No, thanks', 'Deny', 'Reject non-essential']) {
+  await Promise.all(['Reject all', 'Decline All Cookies', 'Only necessary', 'Use necessary cookies only', 'Rechazar todas', 'Solo necesarias', 'No, thanks', 'Deny', 'Reject non-essential'].map(async (words) => {
     const [c] = await run(BOX + notice(`<button>Accept</button><button onclick="n.remove()">${words}</button>`));
     assert.ok(c, words + ' was not pressed'); assert.equal(c.pass, true, c.detail);
-  }
+  }));
 });
 test('a notice that stays over the bubble fails', async () => {
   const [c] = await run(BOX + notice('<button>Decline</button>', 'position:fixed;inset:0;z-index:9;background:#eee'));
@@ -52,9 +54,8 @@ test('a notice that stays over the bubble fails', async () => {
 });
 test('a page that loads again after declining is checked on the new page', async () => {
   const page = (code) => BOX + `<script>if (!localStorage.done) document.write(${JSON.stringify(notice(`<button onclick="${code}location.reload()">Decline</button>`))})</script>`;
-  const [gone] = await run(page('localStorage.done=1;localStorage.blocked=1;'));
+  const [[gone], [kept]] = await Promise.all([run(page('localStorage.done=1;localStorage.blocked=1;')), run(page('localStorage.done=1;'))]);
   assert.equal(gone.pass, false);
-  const [kept] = await run(page('localStorage.done=1;'));
   assert.equal(kept.pass, true, kept.detail);
 });
 test('a notice inside its own shadow root is found', async () => {
@@ -67,4 +68,5 @@ test('no notice, no decline button, or another "Decline" on the page: nothing is
   assert.deepEqual(await run(BOX), []);
   assert.deepEqual(await run(BOX + notice('<button>Accept</button><button>Manage</button>')), []);
   assert.deepEqual(await run(BOX + '<form><p>Your quote</p><button>Decline</button></form>'), []);
+});
 });
