@@ -58,6 +58,8 @@ export interface DesignSignals {
   header: { background: string | null; fixedHeight?: number; bottom?: number; scrollsAway?: { bottom: number; button: string | null } } | null;
   /** The colour of the website's cards (boxes set apart from the page), or null. */
   surface?: string | null;
+  /** Short lines the website shows customers around its hours ("After-hours emergencies: call us"), its own words (December 25). */
+  said?: string[];
   /** Computer-size screens (1200 px and wider). */
   computer: { blocked: Corners; bottomBar?: boolean };
   /** Tablet-size screens (above phone mode, under 1200 px): the biggest over those read (December 5, request 13). */

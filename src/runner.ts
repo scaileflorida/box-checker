@@ -443,7 +443,7 @@ export async function runDesignJob(o: RunnerOptions): Promise<RunnerOutcome> {
     const colours = siteColours(computer, phone);
     const signals: DesignSignals = {
       url: computer.url, title: computer.title, background: computer.background, text: computer.text, brand: colours.brand, brandFrom: colours.brandFrom,
-      candidates: colours.candidates, buttonRadius: computer.buttonRadius, font: computer.font, ...groupFacts(computers, tablets), surface: computer.surface ?? null,
+      candidates: colours.candidates, buttonRadius: computer.buttonRadius, font: computer.font, ...groupFacts(computers, tablets), surface: computer.surface ?? null, said: computer.said ?? [],
       phone: { blocked: phone.blocked, bottomBar: phone.bottomBar, otherChat: phone.otherChat || wide.some((w) => w.otherChat) },
     };
     log(pub ? 'Read the website.' : `Read the website: background ${signals.background ?? '?'}, brand ${signals.brand ?? '?'} (${signals.brandFrom ?? 'not found'}), buttons ${signals.buttonRadius ?? '?'}px, font ${signals.font?.family ?? '?'}${signals.font?.web ? ' (web font)' : ''}.`);

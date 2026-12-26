@@ -3,7 +3,7 @@
 // sends what it saw to the engine (which turns it into chat box settings). Plain JavaScript that
 // every browser runs as it is. It only reads; it changes nothing except scrolling down and back up.
 // The result: { url, title, background, text, brand, brandFrom, candidates, buttonRadius, font,
-// header: { background, fixedHeight, bottom, scrollsAway?: { bottom, button } }, surface, blocked: { 'bottom-right', 'bottom-left' }, bottomBar, otherChat }.
+// header: { background, fixedHeight, bottom, scrollsAway?: { bottom, button } }, surface, blocked: { 'bottom-right', 'bottom-left' }, bottomBar, otherChat, said }.
 (async function () {
   var W = window.innerWidth, H = window.innerHeight;
   var canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
@@ -359,7 +359,21 @@
     if (fr.bottom > H - ZONE_H && (fr.right > W - ZONE_W || fr.left < ZONE_W) && chatty(f.e, fr) && !/accessibility|back to top/.test(widget(f.e))) otherChat = true;
   });
 
+  // 8. What the website promises customers around its hours ("After-hours emergencies: call us"), in its own words, so
+  // the design can point out what the chat box leaves out (owner, Dec 25). Read from the page's text, footer included.
+  var said = [], PROMISE = /after[- ]?hours|24\s*\/\s*7|24[- ]hours?|emergenc|same[- ]day|weekends? by appointment|walk[- ]?ins? welcome|by appointment only|fuera de horario|24 horas|mismo d[ií]a|solo con cita|sin cita/i;
+  // Links and buttons are often menus ("Emergency plumbing"), so only plain text counts.
+  var tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+  for (var tn = tw.nextNode(), ti = 0; tn && ti < 8000 && said.length < 5; tn = tw.nextNode(), ti++) {
+    var line = (tn.nodeValue || '').trim().replace(/\s+/g, ' '), par = tn.parentElement;
+    if (line.length < 8 || line.length > 120 || !PROMISE.test(line) || !par || ours(par)) continue;
+    if (par.closest('script,style,noscript,template,nav,a,button,select,option')) continue;
+    if (!par.getClientRects().length || getComputedStyle(par).visibility === 'hidden') continue;
+    if (said.indexOf(line) < 0) said.push(line);
+  }
+
   return {
+    said: said,
     url: location.href.slice(0, 500),
     title: (document.title || '').slice(0, 200),
     background: bg ? hex(bg) : null,
