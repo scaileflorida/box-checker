@@ -1,8 +1,9 @@
-# On every change to main: the robot's code must still type-check and pass its tests. No keys.
+# On every pull request and every change to main: the robot's code must still type-check and pass its tests. No keys.
 name: Test
 on:
   push:
     branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
