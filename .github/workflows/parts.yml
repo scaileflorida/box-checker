@@ -10,7 +10,6 @@ name: Parts
 run-name: Parts
 
 on:
-  push: { branches: [claude/project-thread-nz21i4] } # only while this is being tried out
   workflow_dispatch:
     inputs:
       round:
