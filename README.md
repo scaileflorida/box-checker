@@ -35,8 +35,15 @@ closes the chat; it never sends a message. Two parts:
 - **Every phone size (decides).** Every iPhone size from the X to today in Safari's engine, and every Android size
   from 2017 to today in Chrome's, including the browser's bars hiding and showing. It runs on Linux, which is always
   available.
-- **Real iPhone Safari (extra).** Apple's iOS Simulator on GitHub's Intel Macs. A failure here stops the version too,
+- **Real iPhone Safari (extra).** Apple's iOS Simulator on GitHub's Intel Macs, the smallest and the largest iPhone each on its own. A failure here stops the version too,
   but no Mac being free doesn't: the run says "wasn't checked this time" and still gives its answer.
+
+## Parts
+
+A third job (`Parts` in the Actions tab): one check of the service, split over ten computers so it is done sooner. What is
+checked is private. Each computer proves who it is with GitHub's signed ID, gets its part of the work only then, runs it as
+another user of that computer, and hands the result to the service. This page says only "Part 3 passed" or "failed": no
+log, no saved file, no summary. `src/part.mjs` has the rules, and its tests keep them.
 
 ## Why this repository is public
 
@@ -54,6 +61,7 @@ works for, its data, its settings and every key stay private, somewhere else.
 | A package or action is swapped for a bad one | Actions are pinned to exact versions by their full code fingerprint (commit), all made by GitHub. Packages are pinned to exact versions in `package-lock.json` and come from the npm registry only. Install scripts are turned off. The one exception is the `claude` command, installed only when the owners' plan is connected: from its own `designer/package-lock.json` (an exact version, every download checked against its sha512 fingerprint), with only its own install step, which copies its checked program into place. |
 | A website's hidden text tells Claude what to do | Claude gets one tool, Read, limited to two folders: the job's pictures and the design instructions. It can't run commands, open web pages or read anything else. The service checks every answer: only the box's look can change, checked like any design. Anything else is refused, and the design isn't used. |
 | The owners' Claude plan token leaks | It's a GitHub secret, given only to the step that runs the robot. The job key and GitHub's own keys are removed before Claude starts. What Claude sees and says goes to the private review page, never to the log. |
+| The private work of `Parts` shows up here | It runs without any of GitHub's settings, as a user who can't reach them, and everything it says goes to a file for the service only. The robot prints fixed sentences, never an error's own words. |
 | A stranger changes the robot | Only the owners can change `main` or press "Run workflow". Pull requests from strangers never run anything here. |
 | The live iPhone check leaks something | It uses one setting, `LIVE_CHAT_KEY` (a secret, or the `chat_key` box when it starts): the public key of an Example test box (a chat box key is in every website's page anyway; it's still hidden in the log). The service address must be one of the owners' `workers.dev` addresses. The website is fictional. |
 | A run reaches more than it needs | Each stage may only read this code and ask GitHub for its ID. Nothing else. |

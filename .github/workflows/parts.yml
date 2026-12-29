@@ -1,0 +1,45 @@
+# One check, split over several computers, so it is done sooner.
+#
+# This repository is public, so everything on this page is public. What is checked is not, and none of it is ever here:
+#   - each computer proves who it is with GitHub's short-lived signed ID and gets the work only then (no password is
+#     stored here); src/part.mjs has the rules;
+#   - this page says only whether each part passed. The log goes to the private service;
+#   - no saved files, no cache, no summary, no notes. The computer is thrown away afterwards.
+# The one thing sent here is a round number, and it opens nothing by itself.
+name: Parts
+run-name: Parts
+
+on:
+  workflow_dispatch:
+    inputs:
+      round:
+        description: 'The round number (the service fills this in)'
+        required: true
+
+permissions: {}
+
+jobs:
+  part:
+    name: Part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: This computer's part
+        env:
+          DOOR: https://scaile-check-door.scaileflorida.workers.dev
+          ROUND: ${{ inputs.round }}
+          PART: ${{ matrix.part }}
+        run: node src/part.mjs

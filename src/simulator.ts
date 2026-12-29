@@ -42,7 +42,11 @@ export function pickIphones(): { ios: string; sims: Sim[] } {
   if (!runtime) throw new Error('This Mac has no iPhone simulators (is Xcode installed?).');
   const phones = devices[runtime]!.filter((d) => d.name.startsWith('iPhone'));
   const wanted = process.env.IPHONES?.split(',').map((s) => s.trim()).filter(Boolean);
-  const names = wanted?.length ? wanted : [SMALL, LARGE].map((list) => list.find((n) => phones.some((p) => p.name === n))).filter((n): n is string => !!n);
+  // "smallest" and "largest" also work as names: the live check gives each of them its own Mac.
+  const here = (list: string[]) => list.find((n) => phones.some((p) => p.name === n));
+  const names = (wanted?.length ? wanted : ['smallest', 'largest'])
+    .map((n) => (n === 'smallest' ? here(SMALL) : n === 'largest' ? here(LARGE) : n)).filter((n): n is string => !!n);
+  if (!names.length) throw new Error(`None of the iPhones we check is on this Mac. It has: ${phones.map((p) => p.name).join(', ')}`);
   const sims = [...new Set(names)].map((n) => {
     const sim = phones.find((p) => p.name === n);
     if (!sim) throw new Error(`No simulator called "${n}" here. This Mac has: ${phones.map((p) => p.name).join(', ')}`);
