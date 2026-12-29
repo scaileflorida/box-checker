@@ -38,6 +38,10 @@ closes the chat; it never sends a message. Two parts:
 - **Real iPhone Safari (extra).** Apple's iOS Simulator on GitHub's Intel Macs, the smallest and the largest iPhone each on its own. A failure here stops the version too,
   but no Mac being free doesn't: the run says "wasn't checked this time" and still gives its answer.
 
+It can also start before the new version is up, because a Mac needs about 9 minutes to start its iPhone: started with the
+number of a wait (the `wait` box), the iPhones start at once, everything waits for the service's word that the version is
+there, and only that exact version is checked (`src/early.mjs`). If the version never comes, the run ends without an answer.
+
 ## Parts
 
 A third job (`Parts` in the Actions tab): one check of the service, split over ten computers so it is done sooner. What is
