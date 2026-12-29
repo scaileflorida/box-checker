@@ -105,8 +105,13 @@ jobs:
         run: node speed.mjs
 
   iphone:
-    name: Real iPhone Safari
+    name: Real iPhone Safari (${{ matrix.iphone }})
     runs-on: macos-26-intel
+    # Each iPhone has its own Mac: about half the wait. With names typed in, one Mac checks those.
+    strategy:
+      fail-fast: false
+      matrix:
+        iphone: ${{ fromJSON(inputs.iphones && '["named"]' || '["smallest","largest"]') }}
     # No Mac free, or a Mac that breaks, doesn't fail the run. The verdict job reads what the check found.
     continue-on-error: true
     timeout-minutes: 40
@@ -123,7 +128,7 @@ jobs:
       - name: The live chat box on iPhones
         id: check
         env:
-          IPHONES: ${{ inputs.iphones }}
+          IPHONES: ${{ inputs.iphones || matrix.iphone }}
         run: npx tsx src/live-iphone.ts
       # The answer job looks for this step by its name: a broken Mac fails the step above, but not this one.
       - name: A real iPhone failed a check
@@ -132,7 +137,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: live-iphone-shots
+          name: live-iphone-shots-${{ matrix.iphone }}
           path: live-iphone-shots/
           retention-days: 14
           if-no-files-found: ignore
@@ -156,22 +161,28 @@ jobs:
           say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           if [ "$SIZES" != success ]; then say "No: the check on every phone size didn't pass."; exit 1; fi
           if [ "$SPEED" != success ]; then say "No: the page speed check didn't pass."; exit 1; fi
-          # passed, failed, waiting (no Mac yet), running, or none (no Mac came, or it broke).
+          # All Macs together: passed, failed (one is enough), running, waiting (no Mac yet), some, or none (it broke).
           iphone() {
-            gh api "$JOBS" --jq '[.jobs[] | select(.name == "Real iPhone Safari")][0] as $j
-              | if $j == null then "waiting"
-                elif any($j.steps[]?; .name == "A real iPhone failed a check" and .conclusion == "failure") then "failed"
-                elif any($j.steps[]?; .name == "The live chat box on iPhones" and .conclusion == "success") then "passed"
-                elif $j.status == "completed" then "none"
-                elif $j.status == "in_progress" then "running"
-                else "waiting" end' || echo unknown
+            gh api "$JOBS" --jq '[.jobs[] | select(.name | startswith("Real iPhone Safari"))
+                | if any(.steps[]?; .name == "A real iPhone failed a check" and .conclusion == "failure") then "failed"
+                  elif any(.steps[]?; .name == "The live chat box on iPhones" and .conclusion == "success") then "passed"
+                  elif .status == "completed" then "none"
+                  elif .status == "in_progress" then "running"
+                  else "waiting" end]
+              | if length == 0 then "waiting"
+                elif any(.[]; . == "failed") then "failed"
+                elif any(.[]; . == "running") then "running"
+                elif any(.[]; . == "waiting") then "waiting"
+                elif all(.[]; . == "passed") then "passed"
+                elif any(.[]; . == "passed") then "some"
+                else "none" end' || echo unknown
           }
           START=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.run_started_at | fromdateiso8601')
           while :; do
             IPHONE=$(iphone)
             AGE=$(( $(date +%s) - START ))
             case "$IPHONE" in
-              passed|failed|none) break ;;
+              passed|failed|some|none) break ;;
               waiting) if [ "$AGE" -ge 300 ]; then break; fi ;;
             esac
             sleep 15
@@ -179,6 +190,6 @@ jobs:
           case "$IPHONE" in
             passed) say "Yes: every phone size and the page speed passed, and so did real iPhone Safari." ;;
             failed) say "No: real iPhone Safari failed a check."; exit 1 ;;
-            *) say "Yes: every phone size and the page speed passed. Real iPhone Safari wasn't checked this time (no Mac answered)."
-               echo "::warning title=Real iPhone Safari not checked::No Mac answered this time. If this keeps happening, look at the runner name in live-iphone.yml." ;;
+            *) say "Yes: every phone size and the page speed passed. Real iPhone Safari wasn't checked on every iPhone this time (a Mac didn't answer)."
+               echo "::warning title=Real iPhone Safari not checked::A Mac didn't answer this time. If this keeps happening, look at the runner name in live-iphone.yml." ;;
           esac

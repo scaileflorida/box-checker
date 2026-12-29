@@ -30,7 +30,7 @@ test('every phone size we support is on the list', () => {
 });
 
 // Runs the verdict job's own script, so the rule itself is tested, not its wording. A stand-in "gh" answers with the
-// Mac job as GitHub would, and "sleep" moves on to the next answer instead of waiting.
+// Mac jobs as GitHub would, and "sleep" moves on to the next answer instead of waiting. "passed+failed" = two Macs.
 const script = live.slice(live.lastIndexOf('run: |') + 6).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n');
 const step = (name, conclusion) => ({ name, conclusion });
 const MAC = {
@@ -43,7 +43,7 @@ const MAC = {
 function verdict(sizes, macs, { speed = 'success', minutes = 1 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'verdict-'));
   try {
-    [macs].flat().forEach((m, i) => writeFileSync(join(dir, `${i}.json`), JSON.stringify({ jobs: [{ name: 'Real iPhone Safari', ...MAC[m] }] })));
+    [macs].flat().forEach((m, i) => writeFileSync(join(dir, `${i}.json`), JSON.stringify({ jobs: [{ name: 'Every phone size', ...MAC.passed }, ...m.split('+').filter(Boolean).map((x, k) => ({ name: `Real iPhone Safari (${k})`, ...MAC[x] }))] })));
     writeFileSync(join(dir, 'run.json'), JSON.stringify({ run_started_at: new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z/, 'Z') }));
     writeFileSync(join(dir, 'turn'), '0');
     writeFileSync(join(dir, 'gh'), `#!/bin/bash\ncase "$2" in *jobs*) f=$(cat ${dir}/turn).json ;; *) f=run.json ;; esac\nexec jq -r "$4" "${dir}/$f"\n`, { mode: 0o755 });
@@ -68,6 +68,21 @@ test('the answer waits for a Mac that started, not for one that never comes', ()
   assert.deepEqual(verdict('success', 'waiting', { minutes: 6 }), { ok: true, waited: 0 }, 'no Mac after 5 minutes: go on');
   assert.deepEqual(verdict('success', ['waiting', 'running', 'failed']), { ok: false, waited: 2 });
   assert.deepEqual(verdict('success', ['running', 'running', 'failed'], { minutes: 20 }), { ok: false, waited: 2 }, 'started: always waited for');
+});
+
+// Since Dec 29 each iPhone has its own Mac.
+test('two Macs: one failed iPhone stops it, and one that is done never answers for the other', () => {
+  assert.deepEqual(verdict('success', 'passed+passed'), { ok: true, waited: 0 });
+  assert.equal(verdict('success', 'passed+failed').ok, false);
+  assert.equal(verdict('success', 'failed+broke').ok, false);
+  assert.deepEqual(verdict('success', ['passed+running', 'passed+running', 'passed+failed'], { minutes: 20 }), { ok: false, waited: 2 });
+  assert.deepEqual(verdict('success', ['passed+waiting', 'passed+running', 'passed+failed']), { ok: false, waited: 2 });
+  assert.deepEqual(verdict('success', ['running+waiting', 'failed+waiting'], { minutes: 6 }), { ok: false, waited: 1 });
+  assert.deepEqual(verdict('success', 'passed+waiting', { minutes: 6 }), { ok: true, waited: 0 }, 'its Mac never came');
+  assert.deepEqual(verdict('success', ['', 'passed+failed']), { ok: false, waited: 1 }, 'GitHub has not listed them yet');
+  assert.match(code(live), /\["smallest","largest"\]/);
+  assert.match(code(live), /IPHONES: \$\{\{ inputs\.iphones \|\| matrix\.iphone \}\}/);
+  assert.match(code(live), /fail-fast: false/);
 });
 
 // Guard (Dec 22): runs of the same code disagreed, because the check read the page before the phone was ready.

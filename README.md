@@ -35,7 +35,7 @@ closes the chat; it never sends a message. Two parts:
 - **Every phone size (decides).** Every iPhone size from the X to today in Safari's engine, and every Android size
   from 2017 to today in Chrome's, including the browser's bars hiding and showing. It runs on Linux, which is always
   available.
-- **Real iPhone Safari (extra).** Apple's iOS Simulator on GitHub's Intel Macs. A failure here stops the version too,
+- **Real iPhone Safari (extra).** Apple's iOS Simulator on GitHub's Intel Macs, the smallest and the largest iPhone each on its own. A failure here stops the version too,
   but no Mac being free doesn't: the run says "wasn't checked this time" and still gives its answer.
 
 ## Parts
