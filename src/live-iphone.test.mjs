@@ -98,3 +98,18 @@ test('the check waits for the phone before it judges the chat box', () => {
 test('a run started without a chat key still has one', () => {
   assert.match(readFileSync(new URL('../.github/workflows/live-iphone.yml', import.meta.url), 'utf8'), /LIVE_CHAT_KEY: .*\|\| 'pk_[A-Za-z0-9_]{8,80}' \}\}/);
 });
+
+// Since Dec 29 the Macs can start before the version is up. An answer must be about that version and no other.
+test('started early: nothing is checked before the version is up, and no answer when its build stopped', () => {
+  const yml = code(live);
+  const job = (name) => yml.slice(yml.indexOf(`\n  ${name}:\n`)).split(/\n(?= {2}\w+:\n)/)[1] ?? '';
+  for (const name of ['sizes', 'speed']) assert.match(job(name), /needs: ready\n\s+if: needs\.ready\.outputs\.go == 'yes'/, name);
+  assert.match(job('verdict'), /needs: \[ready, sizes, speed\]\n\s+if: \$\{\{ always\(\) && needs\.ready\.outputs\.go != 'no' \}\}/);
+  assert.doesNotMatch(job('iphone'), /needs:/, 'the Macs start at once');
+  assert.match(job('speed'), /node \.\.\/src\/early\.mjs same/);
+  assert.match(yml, /EARLY_WAIT: \$\{\{ inputs\.wait \}\}/);
+  // The go-live step (private repository) finds the run by this name.
+  assert.match(yml, /run-name: Live iPhone check \$\{\{ inputs\.engine \|\| 'live' \}\}\$\{\{ inputs\.wait && format\(' \(\{0\}\)', inputs\.wait\) \|\| '' \}\}/);
+  const ts = read('live-iphone.ts');
+  assert.ok(ts.indexOf('versionIsUp({') < ts.indexOf('await check(phone)') && ts.lastIndexOf('await sameVersion(') > ts.indexOf('await check(phone)'));
+});
