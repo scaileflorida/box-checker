@@ -32,6 +32,8 @@ export interface Phone {
   name: string;
   /** "iPhone Safari (iOS 26.1)". */
   browser: string;
+  /** Switches the phone on ahead of time; otherwise the first page does it. */
+  start?: () => Promise<void>;
   /** Opens the page in this phone's browser. */
   open: (url: string) => Promise<void>;
   /** A picture of the phone's screen (PNG), or null. `name`: which moment ("closed", "open"). */

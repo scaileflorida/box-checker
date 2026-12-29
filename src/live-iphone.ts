@@ -10,6 +10,7 @@
 //   LIVE_CHAT_KEY  the public key of an Example test box whose allowed websites include 127.0.0.1:<port>
 //   LIVE_ENGINE    the service's address (only https://<name>.scaileflorida.workers.dev; that one by default)
 //   LIVE_PORT      the sample website's port on this machine (8765 by default; must match the box's allowed websites)
+//   EARLY_WAIT     started before the version was up: which one to wait for (early.mjs)
 //   IPHONES        Mac only: "iPhone 16e,iPhone 17 Pro Max" (names as Xcode lists them); otherwise the smallest
 //                  and largest.
 import { createServer } from 'node:http';
@@ -18,6 +19,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+// @ts-expect-error plain script without types
+import { sameVersion, versionIsUp } from './early.mjs';
 import { pickIphones, phoneFor } from './simulator.ts';
 import { phoneSizes, type SizedPhone } from './phone-sizes.ts';
 import type { Phone } from './safari-stage.ts';
@@ -65,6 +68,16 @@ async function main() {
     where = `iOS ${ios}, Apple's simulator`;
   }
   say(`Live chat box from ${engine}, ${where}. Checking: ${phones.map((p) => p.name).join('; ')}.`);
+
+  const wait = process.env.EARLY_WAIT;
+  if (wait) {
+    // The slow part first, while the version is still being built. A phone that doesn't start gets its second try below.
+    for (const phone of phones) if ('start' in phone) await phone.start?.().catch((e: Error) => say(`(${phone.name}: ${e.message})`));
+    if (!(await versionIsUp({ engine, wait }))) {
+      await closeAll();
+      return say('Its build stopped, so there is nothing to check.');
+    }
+  }
 
   // The sample website and the check. The simulator shares the Mac's network, so 127.0.0.1 is this server.
   let current: { shot: (name: string) => Promise<void>; done: (r: Report) => void } | null = null;
@@ -133,6 +146,8 @@ async function main() {
   }
   await closeAll();
   site.close();
+  // An answer about another version is no answer.
+  await sameVersion({ engine, wait });
 
   // The report: the log and the run's summary page. Only check names and results: nothing private.
   let failed = 0;

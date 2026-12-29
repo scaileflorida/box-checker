@@ -70,18 +70,21 @@ async function tidy(udid: string) {
 export function phoneFor(sim: Sim, ios: string, dir: string): Phone {
   let booted = false;
   let n = 0;
+  // Starts the iPhone and waits until it's ready (about 5 minutes on GitHub's Mac on December 4).
+  const start = async () => {
+    if (booted) return;
+    const t0 = Date.now();
+    await runLater('xcrun', ['simctl', 'bootstatus', sim.udid, '-b'], 600_000);
+    booted = true;
+    await tidy(sim.udid);
+    console.log(`(${sim.name} started in ${Math.round((Date.now() - t0) / 1000)} s)`);
+  };
   return {
     name: sim.name,
     browser: `iPhone Safari (iOS ${ios})`,
+    start,
     async open(url) {
-      if (!booted) {
-        // Starts the iPhone and waits until it's ready (about 5 minutes on GitHub's Mac on December 4).
-        const t0 = Date.now();
-        await runLater('xcrun', ['simctl', 'bootstatus', sim.udid, '-b'], 600_000);
-        booted = true;
-        await tidy(sim.udid);
-        console.log(`(${sim.name} started in ${Math.round((Date.now() - t0) / 1000)} s)`);
-      }
+      await start();
       // Right after a first boot, Safari can refuse to open a page for a few seconds: try again.
       for (let attempt = 1; ; attempt++) {
         try { await simctlLater('openurl', sim.udid, url); return; } catch (e) {

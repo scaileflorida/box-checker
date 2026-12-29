@@ -4,7 +4,12 @@
 # version first gets a test address (https://check-scaile-engine.scaileflorida.workers.dev), this runs against it,
 # and only if this run passes does the version go live. One answer to read: the run passed or it didn't.
 #
-# Four jobs:
+# Or early: a Mac needs about 9 minutes to start its iPhone, so the check can start before the new version is up, with
+# the number of a wait (the wait box). The Macs start their iPhones, everybody waits for the word that the version is up,
+# and then only that exact version is checked (src/early.mjs). Its build failed: the run ends without an answer.
+#
+# Five jobs:
+#   ready    Waits for the version, when there is one to wait for.
 #   sizes    Our own check. Every iPhone size from the X to today in Safari's engine, and every Android size from
 #            2017 to today in Chrome's (src/phone-sizes.ts). On Linux, which GitHub is never short of. Must pass.
 #   speed    The same page with and without the chat box, as a phone and a computer, with the tool behind Google's page
@@ -27,7 +32,7 @@
 # already public in the page of any website that shows the box.
 name: Live iPhone check
 # The go-live step (in the private repository) finds the run of an update by this name. Keep the two the same.
-run-name: Live iPhone check ${{ inputs.engine || 'live' }}
+run-name: Live iPhone check ${{ inputs.engine || 'live' }}${{ inputs.wait && format(' ({0})', inputs.wait) || '' }}
 
 on:
   workflow_dispatch:
@@ -44,6 +49,10 @@ on:
         description: 'Which simulator iPhones, comma-separated, as Xcode names them (empty: the smallest and the largest)'
         required: false
         default: ''
+      wait:
+        description: 'Filled in by itself: the number of the wait, when the version is still being built'
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -53,10 +62,28 @@ env:
   LIVE_ENGINE: ${{ inputs.engine }}
   LIVE_CHAT_KEY: ${{ inputs.chat_key || secrets.LIVE_CHAT_KEY || 'pk_fe019ca47e645e8a2c06cc81' }}
   DESIGN_PUBLIC_LOG: '1'
+  EARLY_WAIT: ${{ inputs.wait }}
 
 jobs:
+  ready:
+    name: The version is up
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.wait.outputs.go }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: wait
+        run: node src/early.mjs wait
+
   sizes:
     name: Every phone size
+    needs: ready
+    if: needs.ready.outputs.go == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -86,6 +113,8 @@ jobs:
 
   speed:
     name: Page speed with and without it
+    needs: ready
+    if: needs.ready.outputs.go == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -103,6 +132,8 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: The page's speed, with and without the chat box
         run: node speed.mjs
+      - name: Still the same version
+        run: node ../src/early.mjs same
 
   iphone:
     name: Real iPhone Safari (${{ matrix.iphone }})
@@ -114,7 +145,7 @@ jobs:
         iphone: ${{ fromJSON(inputs.iphones && '["named"]' || '["smallest","largest"]') }}
     # No Mac free, or a Mac that breaks, doesn't fail the run. The verdict job reads what the check found.
     continue-on-error: true
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
@@ -144,10 +175,11 @@ jobs:
 
   verdict:
     name: Safe to go live?
-    needs: [sizes, speed]
-    if: always()
+    needs: [ready, sizes, speed]
+    # No answer when the build stopped. A "ready" job that broke is a no: then sizes and speed didn't run.
+    if: ${{ always() && needs.ready.outputs.go != 'no' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       actions: read
     steps:
