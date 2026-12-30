@@ -113,3 +113,17 @@ test('started early: nothing is checked before the version is up, and no answer 
   const ts = read('live-iphone.ts');
   assert.ok(ts.indexOf('versionIsUp({') < ts.indexOf('await check(phone)') && ts.lastIndexOf('await sameVersion(') > ts.indexOf('await check(phone)'));
 });
+
+test('a dropped connection to the Mac itself is tried again, and three in a row still fail', async () => {
+  const code = readFileSync(new URL('./live-check.js', import.meta.url), 'utf8');
+  const source = code.slice(code.indexOf('async function post('), code.indexOf('  function wait('));
+  const make = (drops) => {
+    let asked = 0;
+    const fetch = async () => { asked++; if (asked <= drops) throw new TypeError('Load failed'); return { text: async () => 'ok' }; };
+    return { post: new Function('fetch', 'wait', `${source}; return post;`)(fetch, async () => {}), asked: () => asked };
+  };
+  const twice = make(2);
+  assert.equal(await twice.post('/shot?name=closed'), 'ok');
+  assert.equal(twice.asked(), 3);
+  await assert.rejects(make(3).post('/shot?name=closed'), /Load failed/);
+});

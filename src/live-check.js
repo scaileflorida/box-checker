@@ -8,7 +8,13 @@
   window.addEventListener('unhandledrejection', function (e) { errors.push('promise: ' + String(e.reason)); });
   var R = { userAgent: navigator.userAgent, screen: screen.width + 'x' + screen.height, checks: [] };
   function ok(name, pass, detail) { R.checks.push({ name: name, pass: !!pass, detail: detail === undefined ? '' : String(detail) }); }
-  function post(path, body) { return fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) }).then(function (r) { return r.text(); }); }
+  // Only talks to the Mac this runs on. A connection that drops there (Dec 30: one picture, before the chat was even
+  // opened) says nothing about the chat box, so it is tried twice more. An answer that never comes still fails.
+  async function post(path, body) {
+    for (var n = 0; ; n++) {
+      try { return await (await fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) })).text(); } catch (e) { if (n === 2) throw e; await wait(1000); }
+    }
+  }
   function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
   function px(n) { return Math.round(n); }
 
