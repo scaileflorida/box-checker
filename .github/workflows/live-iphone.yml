@@ -100,8 +100,18 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Browsers (Safari's and Chrome's engines)
-        timeout-minutes: 15
-        run: npx playwright install --with-deps chromium webkit
+        timeout-minutes: 10
+        # Half a minute normally. GitHub's download server hung here for 15 minutes on December 30, and the check said no
+        # for that alone. So it gets 3 minutes, and then a new connection, which goes on where the last one stopped.
+        run: |
+          for try in 1 2 3; do
+            if timeout -k 5 180 npx playwright install --with-deps chromium webkit; then exit 0; fi
+            echo "::warning::The browsers didn't download (try $try of 3)"
+            # What it started as the computer's owner is still there and would lock the next try out.
+            sudo pkill -KILL -x apt-get || true
+            sudo dpkg --configure -a || true
+          done
+          exit 1
       - name: The live chat box on every phone size
         env:
           LIVE_PHONES: sizes
