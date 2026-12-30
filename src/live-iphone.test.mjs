@@ -30,20 +30,22 @@ test('every phone size we support is on the list', () => {
 });
 
 // Runs the verdict job's own script, so the rule itself is tested, not its wording. A stand-in "gh" answers with the
-// Mac jobs as GitHub would, and "sleep" moves on to the next answer instead of waiting. "passed+failed" = two Macs.
+// Mac jobs as GitHub would, and "sleep" moves on to the next answer instead of waiting. "passed+failed" = two iPhones,
+// "passed/broke" = one iPhone on two Macs.
 const script = live.slice(live.lastIndexOf('run: |') + 6).split('\n').map((l) => l.replace(/^ {10}/, '')).join('\n');
 const step = (name, conclusion) => ({ name, conclusion });
 const MAC = {
   passed: { status: 'completed', steps: [step('The live chat box on iPhones', 'success'), step('A real iPhone failed a check', 'skipped')] },
   failed: { status: 'completed', steps: [step('The live chat box on iPhones', 'failure'), step('A real iPhone failed a check', 'failure')] },
   broke: { status: 'completed', steps: [step('The live chat box on iPhones', 'failure'), step('A real iPhone failed a check', 'skipped')] },
+  unfinished: { status: 'completed', steps: [step('The live chat box on iPhones', 'failure'), step('A real iPhone failed a check', 'skipped'), step("A real iPhone didn't finish its check", 'failure')] },
   running: { status: 'in_progress', steps: [step('The live chat box on iPhones', null)] },
   waiting: { status: 'queued', steps: [] },
 };
 function verdict(sizes, macs, { speed = 'success', minutes = 1 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'verdict-'));
   try {
-    [macs].flat().forEach((m, i) => writeFileSync(join(dir, `${i}.json`), JSON.stringify({ jobs: [{ name: 'Every phone size', ...MAC.passed }, ...m.split('+').filter(Boolean).map((x, k) => ({ name: `Real iPhone Safari (${k})`, ...MAC[x] }))] })));
+    [macs].flat().forEach((m, i) => writeFileSync(join(dir, `${i}.json`), JSON.stringify({ jobs: [{ name: 'Every phone size', ...MAC.passed }, ...m.split('+').filter(Boolean).flatMap((x, k) => x.split('/').map((y, spare) => ({ name: `Real iPhone Safari (${k}${spare ? '-spare' : ''})`, ...MAC[y] })))] })));
     writeFileSync(join(dir, 'run.json'), JSON.stringify({ run_started_at: new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z/, 'Z') }));
     writeFileSync(join(dir, 'turn'), '0');
     writeFileSync(join(dir, 'gh'), `#!/bin/bash\ncase "$2" in *jobs*) f=$(cat ${dir}/turn).json ;; *) f=run.json ;; esac\nexec jq -r "$4" "${dir}/$f"\n`, { mode: 0o755 });
@@ -71,7 +73,7 @@ test('the answer waits for a Mac that started, not for one that never comes', ()
 });
 
 // Since Dec 29 each iPhone has its own Mac.
-test('two Macs: one failed iPhone stops it, and one that is done never answers for the other', () => {
+test('two iPhones: a failed one stops it, and one that is done never answers for the other', () => {
   assert.deepEqual(verdict('success', 'passed+passed'), { ok: true, waited: 0 });
   assert.equal(verdict('success', 'passed+failed').ok, false);
   assert.equal(verdict('success', 'failed+broke').ok, false);
@@ -80,9 +82,56 @@ test('two Macs: one failed iPhone stops it, and one that is done never answers f
   assert.deepEqual(verdict('success', ['running+waiting', 'failed+waiting'], { minutes: 6 }), { ok: false, waited: 1 });
   assert.deepEqual(verdict('success', 'passed+waiting', { minutes: 6 }), { ok: true, waited: 0 }, 'its Mac never came');
   assert.deepEqual(verdict('success', ['', 'passed+failed']), { ok: false, waited: 1 }, 'GitHub has not listed them yet');
-  assert.match(code(live), /\["smallest","largest"\]/);
-  assert.match(code(live), /IPHONES: \$\{\{ inputs\.iphones \|\| matrix\.iphone \}\}/);
   assert.match(code(live), /fail-fast: false/);
+});
+
+// Guard (Dec 30): one Mac lost touch, the next one hung for 39 minutes, and a good version waited 50 minutes.
+test('each iPhone has a spare Mac: the first to finish answers, and a failed check on either stops it', () => {
+  assert.match(code(live), /\["smallest","largest","smallest-spare","largest-spare"\]/, 'both iPhones get a Mac before a spare does');
+  assert.match(code(live), /IPHONES: \$\{\{ inputs\.iphones \|\| \(startsWith\(matrix\.iphone, 'smallest'\) && 'smallest' \|\| 'largest'\) \}\}/);
+  assert.deepEqual(verdict('success', 'passed/running+running/passed', { minutes: 20 }), { ok: true, waited: 0 }, 'nobody waits for the slower Mac');
+  assert.deepEqual(verdict('success', 'passed/broke+broke/passed'), { ok: true, waited: 0 });
+  assert.deepEqual(verdict('success', 'passed/unfinished+passed/waiting'), { ok: true, waited: 0 });
+  assert.equal(verdict('success', 'passed/failed+passed/passed').ok, false, 'a failed check is never outvoted');
+  assert.equal(verdict('success', 'failed/passed+passed/running').ok, false);
+  assert.deepEqual(verdict('success', ['passed/passed+broke/running', 'passed/passed+broke/failed'], { minutes: 20 }), { ok: false, waited: 1 }, 'the spare is waited for');
+  assert.deepEqual(verdict('success', ['passed/passed+unfinished/running', 'passed/passed+unfinished/passed'], { minutes: 20 }), { ok: true, waited: 1 });
+});
+
+test('a check that stopped halfway is a no when nobody else finished it', () => {
+  for (const macs of ['unfinished', 'unfinished/broke+passed', 'passed+unfinished/unfinished', 'unfinished/waiting+passed/passed']) assert.deepEqual(verdict('success', macs, { minutes: 20 }), { ok: false, waited: 0 }, macs);
+});
+
+// Runs the page's own way of talking to this machine, with a stand-in for its little website.
+test('the page asks again when the machine is slow or misses a question, and says so when it stays silent', async () => {
+  const page = read('live-check.js');
+  const src = page.slice(page.indexOf('  async function post('), page.indexOf('  function px('));
+  const talk = (fetch, R) => new Function('fetch', 'R', 'wait', `${src}; return { post, shot };`)(fetch, R, async () => {});
+  const site = (answers, asked) => async (path) => {
+    asked.push(path);
+    const a = answers.shift() ?? 'ok';
+    if (a === 'lost') throw new TypeError('Load failed');
+    return { text: async () => a };
+  };
+  let R = {}, asked = [];
+  await talk(site(['lost', 'wait', 'wait', 'ok'], asked), R).shot('closed');
+  assert.deepEqual([asked.length, R.lost], [4, undefined]);
+  R = {}; asked = [];
+  await assert.rejects(talk(site(Array(20).fill('lost'), asked), R).shot('closed'), /Load failed/);
+  assert.deepEqual([asked.length, R.lost], [6, true]);
+  const ts = read('live-iphone.ts');
+  assert.match(ts, /if \(report\.lost && c\.name === 'the check finished'\) lost = true; else broken = true;/, 'every other failed check stays a failure');
+  assert.match(ts, /broken \? 'failed' : lost \? 'unfinished' :/);
+});
+
+test('a phone command that hangs, even one that ignores "stop", still ends in time', async () => {
+  const { runLater } = await import('./simulator.ts');
+  const t0 = Date.now();
+  await assert.rejects(runLater('sleep', ['20'], 300, 300), /sleep: /);
+  await assert.rejects(runLater('sh', ['-c', 'trap "" TERM; sleep 6; sleep 6'], 300, 300), /sh: /);
+  await assert.rejects(runLater('sleep', ['3'], 1000, -700), /sleep: no answer after 1 seconds/, 'and when nothing stops it');
+  assert.ok(Date.now() - t0 < 4000);
+  assert.equal((await runLater('echo', ['hi'])).trim(), 'hi');
 });
 
 // Guard (Dec 22): runs of the same code disagreed, because the check read the page before the phone was ready.

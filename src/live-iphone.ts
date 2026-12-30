@@ -38,7 +38,17 @@ type Check = { name: string; pass: boolean; detail: string };
 const SIZES = process.env.LIVE_PHONES === 'sizes';
 /** The name on GitHub's notes. */
 const TITLE = SIZES ? 'Phone sizes check' : 'Real iPhone check';
-type Report = { userAgent: string; screen: string; checks: Check[] };
+/** `lost`: the page lost touch with this machine's own little website, so the check stopped halfway. */
+type Report = { userAgent: string; screen: string; checks: Check[]; lost?: boolean };
+
+/** How long a phone may take to start, and then to open the page and report back. Then this machine gives up. */
+const START_MS = 660_000;
+const REPORT_MS = SIZES ? 90_000 : 480_000;
+/** Ends in time, whatever `work` does. */
+function within<T>(work: Promise<T>, ms: number, late: string): Promise<T> {
+  let clock: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([work, new Promise<never>((_, no) => { clock = setTimeout(() => no(new Error(late)), ms); })]).finally(() => clearTimeout(clock));
+}
 
 function settings() {
   const engine = (process.env.LIVE_ENGINE || 'https://scaile-engine.scaileflorida.workers.dev').replace(/\/+$/, '');
@@ -72,15 +82,16 @@ async function main() {
   const wait = process.env.EARLY_WAIT;
   if (wait) {
     // The slow part first, while the version is still being built. A phone that doesn't start gets its second try below.
-    for (const phone of phones) if ('start' in phone) await phone.start?.().catch((e: Error) => say(`(${phone.name}: ${e.message})`));
+    for (const phone of phones) if ('start' in phone) await within(phone.start?.() ?? Promise.resolve(), START_MS, 'the iPhone did not start in time').catch((e: Error) => say(`(${phone.name}: ${e.message})`));
     if (!(await versionIsUp({ engine, wait }))) {
       await closeAll();
-      return say('Its build stopped, so there is nothing to check.');
+      say('Its build stopped, so there is nothing to check.');
+      process.exit(0); // a simulator command that never ended would keep this Mac busy
     }
   }
 
   // The sample website and the check. The simulator shares the Mac's network, so 127.0.0.1 is this server.
-  let current: { shot: (name: string) => Promise<void>; done: (r: Report) => void } | null = null;
+  let current: { shots: Map<string, Promise<void>>; shot: (name: string) => Promise<void>; done: (r: Report) => void } | null = null;
   const site = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const send = (type: string, body: string) => { res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
@@ -95,7 +106,14 @@ async function main() {
       req.on('end', () => {
         const now = current;
         if (!now) return send('text/plain', 'no check running');
-        if (url.pathname === '/shot') { void now.shot((url.searchParams.get('name') ?? 'shot').replace(/[^\w-]/g, '').slice(0, 20)).then(() => send('text/plain', 'ok')); return; }
+        if (url.pathname === '/shot') {
+          // A picture can take over a minute on a slow Mac, and Safari gives up on a request that long. So the page
+          // hears "wait" every 20 seconds and asks again; the picture itself is taken once.
+          const name = (url.searchParams.get('name') ?? 'shot').replace(/[^\w-]/g, '').slice(0, 20);
+          if (!now.shots.has(name)) now.shots.set(name, now.shot(name).catch(() => { /* a picture is never a check */ }));
+          void within(now.shots.get(name)!.then(() => 'ok'), 20_000, '').catch(() => 'wait').then((word) => send('text/plain', word));
+          return;
+        }
         if (url.pathname === '/result') {
           try { now.done(JSON.parse(body) as Report); } catch { /* a broken report: the timer reports it */ }
           return send('text/plain', 'ok');
@@ -106,32 +124,32 @@ async function main() {
     }
     res.writeHead(404).end();
   });
+  // Node hangs up on a quiet visitor after 5 seconds, sometimes just as Safari asks something: "Load failed".
+  site.keepAliveTimeout = 300_000;
   await new Promise<void>((ok, no) => { site.once('error', no); site.listen(port, '127.0.0.1', ok); });
 
   const results: { phone: Phone; report: Report | null; error?: string }[] = [];
   const check = async (phone: Phone | SizedPhone): Promise<Report> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const reported = new Promise<Report>((done, no) => {
-        // Starting a simulator takes up to 10 minutes on GitHub's Mac; the page then has 4 minutes.
-        timer = setTimeout(() => no(new Error('the page did not report back in time')), SIZES ? 90_000 : 840_000);
+      if ('start' in phone && phone.start) await within(phone.start(), START_MS, 'the iPhone did not start in time');
+      const reported = new Promise<Report>((done) => {
         current = {
+          shots: new Map(),
           shot: async (name) => { const png = await phone.shot(name); if (png) writeFileSync(join(SHOTS, `${phone.name.replace(/[^\w]+/g, '-')}-${name}.png`), png); },
-          done: (r) => { clearTimeout(timer); done(r); },
+          done,
         };
       });
-      reported.catch(() => {});
-      await phone.open(`http://127.0.0.1:${port}/?iphone=${encodeURIComponent(phone.name)}`);
-      const report = await reported;
+      // One clock for opening the page and its report: opening can hang too.
+      const opened = phone.open(`http://127.0.0.1:${port}/?iphone=${encodeURIComponent(phone.name)}`);
+      const report = await within(opened.then(() => reported), REPORT_MS, 'the page did not report back in time');
       if ('extra' in phone) {
         // Never a silent pass: the bars checks run while the open chat is photographed.
         report.checks.push(...(phone.extra.length ? phone.extra : [{ name: "the chat still fits when the browser's bars hide", pass: false, detail: 'this check did not run' }]));
       }
       return report;
     } finally {
-      clearTimeout(timer);
       current = null;
-      await phone.close();
+      await within(phone.close(), 60_000, '').catch(() => { /* the machine is thrown away anyway */ });
     }
   };
   for (const phone of phones) {
@@ -153,6 +171,7 @@ async function main() {
   let failed = 0;
   const md: string[] = [`## Live chat box: ${SIZES ? 'every phone size' : 'real iPhone Safari'} (${where})`, ''];
   let broken = false;
+  let lost = false;
   for (const { phone, report, error } of results) {
     md.push(`### ${phone.name}${report ? ` (screen ${report.screen})` : ''}`, '', '| Check | Result | Detail |', '|---|---|---|');
     if (!report) {
@@ -161,7 +180,8 @@ async function main() {
       say(`::error title=${TITLE} (${phone.name})::${(error ?? '').replace(/[\r\n]+/g, ' ')}`);
     } else {
       for (const c of report.checks) {
-        if (!c.pass) { failed++; broken = true; }
+        // "Lost touch" is about this machine, not the chat box, so another Mac may answer instead. Never a yes by itself.
+        if (!c.pass) { failed++; if (report.lost && c.name === 'the check finished') lost = true; else broken = true; }
         const detail = String(c.detail ?? '').replace(/\|/g, '/').replace(/[\r\n]+/g, ' ');
         md.push(`| ${c.name} | ${c.pass ? 'passed' : 'FAILED'} | ${detail} |`);
         say(`${c.pass ? 'passed' : 'FAILED'}  ${phone.name}: ${c.name} (${detail})`);
@@ -174,8 +194,9 @@ async function main() {
   summary(md);
   say(`::notice title=${TITLE}::${failed ? `${failed} check(s) failed` : 'every check passed'} on ${results.map((r) => r.phone.name).join('; ')} (${where})`);
   // For the workflow's last step: "failed" means the chat box failed a check on a phone. A Mac whose iPhone never
-  // started or answered is "not checked": that says nothing about the chat box.
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `verdict=${broken ? 'failed' : failed ? 'not-checked' : 'passed'}\n`);
+  // started or answered is "not checked": that says nothing about the chat box. "unfinished": the page lost touch with
+  // the Mac halfway; a no, unless another Mac finished the check on the same iPhone.
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `verdict=${broken ? 'failed' : lost ? 'unfinished' : failed ? 'not-checked' : 'passed'}\n`);
   process.exit(failed ? 1 : 0);
 }
 

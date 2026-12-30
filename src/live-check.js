@@ -8,8 +8,21 @@
   window.addEventListener('unhandledrejection', function (e) { errors.push('promise: ' + String(e.reason)); });
   var R = { userAgent: navigator.userAgent, screen: screen.width + 'x' + screen.height, checks: [] };
   function ok(name, pass, detail) { R.checks.push({ name: name, pass: !!pass, detail: detail === undefined ? '' : String(detail) }); }
-  function post(path, body) { return fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) }).then(function (r) { return r.text(); }); }
   function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+  // Talks to the machine the check runs on, never to the chat box's service. That machine can be slow or miss one
+  // (Dec 30: "Load failed" stopped a good version), so it is asked again; asking twice changes nothing there.
+  async function post(path, body) {
+    for (var i = 1; ; i++) {
+      try {
+        var r = await fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) });
+        return await r.text();
+      } catch (e) {
+        if (i >= 6) { R.lost = true; throw e; }
+        await wait(1000);
+      }
+    }
+  }
+  async function shot(name) { for (var i = 0; i < 6 && await post('/shot?name=' + name) === 'wait'; i++); }
   function px(n) { return Math.round(n); }
 
   async function run() {
@@ -35,7 +48,7 @@
       await wait(200);
     }
     if (still < 3) throw new Error('the sample page never scrolled (at ' + px(window.scrollY) + ')');
-    await post('/shot?name=closed');
+    await shot('closed');
     y0 = window.scrollY;
 
     bubble.click();
@@ -83,7 +96,7 @@
     } catch (e) {
       ok('accessibility (axe-core, WCAG 2.2 AA)', false, 'axe-core did not load: ' + e);
     }
-    await post('/shot?name=open');
+    await shot('open');
 
     // The close X (class cx). Not "the first header button": with Home on, that is the back arrow (Dec 19: the
     // live check on Example Cool Air, Home on, pressed Back and the box stayed open).
