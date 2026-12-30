@@ -8,21 +8,18 @@
   window.addEventListener('unhandledrejection', function (e) { errors.push('promise: ' + String(e.reason)); });
   var R = { userAgent: navigator.userAgent, screen: screen.width + 'x' + screen.height, checks: [] };
   function ok(name, pass, detail) { R.checks.push({ name: name, pass: !!pass, detail: detail === undefined ? '' : String(detail) }); }
-  function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
-  // Talks to the machine the check runs on, never to the chat box's service. That machine can be slow or miss one
-  // (Dec 30: "Load failed" stopped a good version), so it is asked again; asking twice changes nothing there.
+  // Only talks to the Mac this runs on. A connection that drops there (Dec 30: one picture, before the chat was even
+  // opened) says nothing about the chat box, so it is tried twice more. An answer that never comes still fails.
   async function post(path, body) {
-    for (var i = 1; ; i++) {
-      try {
-        var r = await fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) });
-        return await r.text();
-      } catch (e) {
-        if (i >= 6) { R.lost = true; throw e; }
-        await wait(1000);
-      }
+    for (var n = 0; ; n++) {
+      try { return await (await fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) })).text(); } catch (e) { if (n === 2) throw e; await wait(1000); }
     }
   }
-  async function shot(name) { for (var i = 0; i < 6 && await post('/shot?name=' + name) === 'wait'; i++); }
+  function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+  // A slow Mac says "wait" while it takes the picture. `lost`: it never answered, so the check stopped halfway because of the Mac.
+  async function shot(name) {
+    try { for (var i = 0; i < 6 && await post('/shot?name=' + name) === 'wait'; i++); } catch (e) { R.lost = true; throw e; }
+  }
   function px(n) { return Math.round(n); }
 
   async function run() {

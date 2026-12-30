@@ -105,7 +105,8 @@ test('a check that stopped halfway is a no when nobody else finished it', () => 
 // Runs the page's own way of talking to this machine, with a stand-in for its little website.
 test('the page asks again when the machine is slow or misses a question, and says so when it stays silent', async () => {
   const page = read('live-check.js');
-  const src = page.slice(page.indexOf('  async function post('), page.indexOf('  function px('));
+  const part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to));
+  const src = part('  async function post(', '  function wait(') + part('  async function shot(', '  function px(');
   const talk = (fetch, R) => new Function('fetch', 'R', 'wait', `${src}; return { post, shot };`)(fetch, R, async () => {});
   const site = (answers, asked) => async (path) => {
     asked.push(path);
@@ -118,7 +119,7 @@ test('the page asks again when the machine is slow or misses a question, and say
   assert.deepEqual([asked.length, R.lost], [4, undefined]);
   R = {}; asked = [];
   await assert.rejects(talk(site(Array(20).fill('lost'), asked), R).shot('closed'), /Load failed/);
-  assert.deepEqual([asked.length, R.lost], [6, true]);
+  assert.deepEqual([asked.length, R.lost], [3, true]);
   const ts = read('live-iphone.ts');
   assert.match(ts, /if \(report\.lost && c\.name === 'the check finished'\) lost = true; else broken = true;/, 'every other failed check stays a failure');
   assert.match(ts, /broken \? 'failed' : lost \? 'unfinished' :/);
@@ -161,4 +162,18 @@ test('started early: nothing is checked before the version is up, and no answer 
   assert.match(yml, /run-name: Live iPhone check \$\{\{ inputs\.engine \|\| 'live' \}\}\$\{\{ inputs\.wait && format\(' \(\{0\}\)', inputs\.wait\) \|\| '' \}\}/);
   const ts = read('live-iphone.ts');
   assert.ok(ts.indexOf('versionIsUp({') < ts.indexOf('await check(phone)') && ts.lastIndexOf('await sameVersion(') > ts.indexOf('await check(phone)'));
+});
+
+test('a dropped connection to the Mac itself is tried again, and three in a row still fail', async () => {
+  const code = readFileSync(new URL('./live-check.js', import.meta.url), 'utf8');
+  const source = code.slice(code.indexOf('async function post('), code.indexOf('  function wait('));
+  const make = (drops) => {
+    let asked = 0;
+    const fetch = async () => { asked++; if (asked <= drops) throw new TypeError('Load failed'); return { text: async () => 'ok' }; };
+    return { post: new Function('fetch', 'wait', `${source}; return post;`)(fetch, async () => {}), asked: () => asked };
+  };
+  const twice = make(2);
+  assert.equal(await twice.post('/shot?name=closed'), 'ok');
+  assert.equal(twice.asked(), 3);
+  await assert.rejects(make(3).post('/shot?name=closed'), /Load failed/);
 });
