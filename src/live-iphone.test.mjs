@@ -177,3 +177,28 @@ test('a dropped connection to the Mac itself is tried again, and three in a row 
   assert.equal(twice.asked(), 3);
   await assert.rejects(make(3).post('/shot?name=closed'), /Load failed/);
 });
+
+// The step's own script again, with a stand-in download: 'hangs', 'fails' or 'works', one word for each try.
+test('a browser download that hangs is stopped and tried again, and three times is enough', () => {
+  const at = live.indexOf("name: Browsers (Safari's and Chrome's engines)");
+  const lines = live.slice(live.indexOf('run: |', at) + 6).split('\n').slice(1);
+  const own = lines.slice(0, lines.findIndex((l) => l && !l.startsWith('          '))).map((l) => l.slice(10)).join('\n');
+  assert.match(own, /timeout -k 5 180 npx playwright install --with-deps chromium webkit;/);
+  const run = (...tries) => {
+    const dir = mkdtempSync(join(tmpdir(), 'browsers-'));
+    try {
+      tries.forEach((t, i) => writeFileSync(join(dir, `try${i + 1}`), t));
+      writeFileSync(join(dir, 'n'), '0');
+      writeFileSync(join(dir, 'npx'), `#!/bin/bash\nn=$(( $(cat ${dir}/n) + 1 )); echo $n > ${dir}/n\ncase $(cat ${dir}/try$n) in works) exit 0 ;; fails) exit 1 ;; *) exec sleep 30 ;; esac\n`, { mode: 0o755 });
+      writeFileSync(join(dir, 'sudo'), `#!/bin/bash\necho "$@" >> ${dir}/sudo.txt\nexit 1\n`, { mode: 0o755 });
+      const r = spawnSync('bash', ['-e', '-c', own.replace('-k 5 180', '-k 1 0.5')], { env: { PATH: `${dir}:${process.env.PATH}` }, timeout: 10_000 });
+      return { ok: r.status === 0, tries: Number(readFileSync(join(dir, 'n'), 'utf8')) };
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  };
+  assert.deepEqual(run('works'), { ok: true, tries: 1 });
+  assert.deepEqual(run('hangs', 'works'), { ok: true, tries: 2 });
+  assert.deepEqual(run('fails', 'hangs', 'works'), { ok: true, tries: 3 });
+  assert.deepEqual(run('fails', 'fails', 'fails'), { ok: false, tries: 3 });
+});
