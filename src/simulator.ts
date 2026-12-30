@@ -23,11 +23,16 @@ const run = (cmd: string, args: string[]) => {
 const simctl = (...args: string[]) => run('xcrun', ['simctl', ...args]);
 // The same, without freezing the robot: while an iPhone starts up (minutes on GitHub's Mac), it keeps
 // sending its news to the engine and its own web address keeps answering.
-const runLater = (cmd: string, args: string[], timeout = 300_000) =>
+// It always ends. Dec 30: a check sat still for 39 minutes on "starting the simulator", though that may take 10 at most:
+// a stuck command can ignore a friendly "stop". So it is killed, and if even that does nothing, the clock decides.
+export const runLater = (cmd: string, args: string[], timeout = 300_000, after = 5_000) =>
   new Promise<string>((ok, no) => {
-    execFile(cmd, args, { encoding: 'utf8', timeout }, (err, out, errOut) => {
+    const name = cmd === 'xcrun' ? `simctl ${args[1]}` : cmd;
+    const clock = setTimeout(() => no(new Error(`${name}: no answer after ${Math.round(timeout / 1000)} seconds`)), timeout + after);
+    execFile(cmd, args, { encoding: 'utf8', timeout, killSignal: 'SIGKILL' }, (err, out, errOut) => {
+      clearTimeout(clock);
       if (!err) return ok(out);
-      no(new Error(`${cmd === 'xcrun' ? `simctl ${args[1]}` : cmd}: ${(errOut || err.message || String(err)).trim().split('\n').slice(-3).join(' / ')}`));
+      no(new Error(`${name}: ${(errOut || err.message || String(err)).trim().split('\n').slice(-3).join(' / ')}`));
     });
   });
 const simctlLater = (...args: string[]) => runLater('xcrun', ['simctl', ...args]);

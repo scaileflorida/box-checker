@@ -8,8 +8,18 @@
   window.addEventListener('unhandledrejection', function (e) { errors.push('promise: ' + String(e.reason)); });
   var R = { userAgent: navigator.userAgent, screen: screen.width + 'x' + screen.height, checks: [] };
   function ok(name, pass, detail) { R.checks.push({ name: name, pass: !!pass, detail: detail === undefined ? '' : String(detail) }); }
-  function post(path, body) { return fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) }).then(function (r) { return r.text(); }); }
+  // Only talks to the Mac this runs on. A connection that drops there (Dec 30: one picture, before the chat was even
+  // opened) says nothing about the chat box, so it is tried twice more. An answer that never comes still fails.
+  async function post(path, body) {
+    for (var n = 0; ; n++) {
+      try { return await (await fetch(path, { method: 'POST', body: body === undefined ? '' : JSON.stringify(body) })).text(); } catch (e) { if (n === 2) throw e; await wait(1000); }
+    }
+  }
   function wait(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+  // A slow Mac says "wait" while it takes the picture. `lost`: it never answered, so the check stopped halfway because of the Mac.
+  async function shot(name) {
+    try { for (var i = 0; i < 6 && await post('/shot?name=' + name) === 'wait'; i++); } catch (e) { R.lost = true; throw e; }
+  }
   function px(n) { return Math.round(n); }
 
   async function run() {
@@ -35,7 +45,7 @@
       await wait(200);
     }
     if (still < 3) throw new Error('the sample page never scrolled (at ' + px(window.scrollY) + ')');
-    await post('/shot?name=closed');
+    await shot('closed');
     y0 = window.scrollY;
 
     bubble.click();
@@ -83,7 +93,7 @@
     } catch (e) {
       ok('accessibility (axe-core, WCAG 2.2 AA)', false, 'axe-core did not load: ' + e);
     }
-    await post('/shot?name=open');
+    await shot('open');
 
     // The close X (class cx). Not "the first header button": with Home on, that is the back arrow (Dec 19: the
     // live check on Example Cool Air, Home on, pressed Back and the box stayed open).
